@@ -14,6 +14,8 @@ typedef struct {
     char cpu[1024];
     char ppu[512];
     char audio[512];
+    bool a12;
+    bool irq_n;
 } BoardRecord;
 
 static const char *boolean(bool bit)
@@ -105,12 +107,22 @@ static void read_board(BoardRecord *record, const SdnesBoard *board)
     read_cpu(record->cpu, sizeof record->cpu, board);
     read_ppu(record->ppu, sizeof record->ppu, board);
     read_audio(record->audio, sizeof record->audio, &board->cpu);
+    if (board->has_mmc3) {
+        record->a12 = board->mapper.mmc3.a12;
+        record->irq_n = !board->mapper.mmc3.irq_asserted;
+    }
+}
+
+static void write_mapper_pins(unsigned int edge, const BoardRecord *record)
+{
+    printf("%u MMC3 MapperPins { A12 = %s, IrqN = %s }\n", edge,
+           boolean(record->a12), boolean(record->irq_n));
 }
 
 static void write_memory(unsigned int edge, const char *name, const uint8_t *bytes, size_t length)
 {
     static const char hex[] = "0123456789ABCDEF";
-    char output[SDNES_RAM_CAPACITY * 2 + 1];
+    char output[SDNES_MMC3_RAM_SIZE * 2 + 1];
     for (size_t i = 0; i < length; ++i) {
         output[2u * i] = hex[bytes[i] >> 4];
         output[2u * i + 1u] = hex[bytes[i] & 0x0fu];
@@ -144,6 +156,8 @@ static int replay(SdnesBoard *board, unsigned int end, unsigned int detail_start
     BoardRecord records[2];
     unsigned int current = 0;
     read_board(&records[current], board);
+    if (detail_start == 0 && board->has_mmc3)
+        write_mapper_pins(0, &records[current]);
     if (detail_start == 0)
         printf("0 Power SettledBehavior { Cpu = %s, Ppu = %s, Audio = %s, Pixel =  }\n",
                records[current].cpu, records[current].ppu, records[current].audio);
@@ -172,6 +186,8 @@ static int replay(SdnesBoard *board, unsigned int end, unsigned int detail_start
             printf("%u CPU %s\n", edge, record->cpu);
         if (strcmp(record->ppu, previous->ppu) != 0)
             printf("%u PPU %s\n", edge, record->ppu);
+        if (board->has_mmc3 && (record->a12 != previous->a12 || record->irq_n != previous->irq_n))
+            write_mapper_pins(edge, record);
         if (strcmp(record->audio, previous->audio) != 0)
             printf("%u APU %s\n", edge, record->audio);
         if (board->ppu.pixel_valid) {
@@ -184,6 +200,8 @@ static int replay(SdnesBoard *board, unsigned int end, unsigned int detail_start
             write_memory(edge, "WRAM", board->wram.bytes, sizeof board->wram.bytes);
             write_memory(edge, "CIRAM", board->ciram.bytes, sizeof board->ciram.bytes);
             write_memory(edge, "OAM", board->ppu.primary_oam, sizeof board->ppu.primary_oam);
+            if (sdnes_cartridge_mmc3_has_prg_ram(board->cartridge_board))
+                write_memory(edge, "PRG-RAM", board->mapper.mmc3.ram, sizeof board->mapper.mmc3.ram);
             write_memory(edge, "Palette", board->ppu.palette, sizeof board->ppu.palette);
         }
     }

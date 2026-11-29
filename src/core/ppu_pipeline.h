@@ -18,6 +18,7 @@ int sdnes_ppu_refresh_sprite_status(SdnesPpu *ppu);
 void sdnes_ppu_reset_ports(SdnesPpu *ppu);
 
 void sdnes_ppu_clock_background(SdnesPpu *ppu, bool rendering_was_enabled);
+uint16_t sdnes_ppu_background_pattern_address(const SdnesPpu *ppu);
 void sdnes_ppu_select_pixel(SdnesPpu *ppu);
 bool sdnes_ppu_rendering_fetch(SdnesPpu *ppu, uint16_t nametable_before_scroll,
                                SdnesPpuMemoryAccess *access);

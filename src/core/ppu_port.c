@@ -311,8 +311,11 @@ int sdnes_ppu_publish_memory(SdnesPpu *ppu)
 
     if (phase != PPU_MEMORY_IDLE)
         ppu->upper_memory_address = access.address & 0x3f00u;
-    else if (cpu_ale || cpu_read)
+    else if (cpu_ale || cpu_read || !sdnes_ppu_rendering_addressing(ppu))
         ppu->upper_memory_address = ppu->v & 0x3f00u;
+    else if (ppu->scanline < PPU_VISIBLE_LINES && ppu->dot == 0)
+        /* At visible dot 0 the pattern address appears without a read strobe. */
+        ppu->upper_memory_address = sdnes_ppu_background_pattern_address(ppu) & 0x3f00u;
 
     if (latch && !read)
         return (uint8_t)(phase == PPU_MEMORY_IDLE ? ppu->v : access.address);

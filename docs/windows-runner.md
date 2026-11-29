@@ -38,8 +38,11 @@ Preferences are stored under `%LOCALAPPDATA%/SDNES-Libretro`. When the loaded
 core exposes battery RAM, the runner saves it to a file keyed by the full
 image SHA-256 before switching ROMs or closing. It replaces the save only
 after flushing the new contents. A size mismatch is reported before play.
-The NROM core exposes system RAM only. End-to-end battery persistence
-requires a qualified battery cartridge.
+SKROM (MMC1) and TKROM (MMC3) each expose 8 KiB of save RAM. Runner
+integration tests switch between the two boards, save through the same
+code path used at window close, then open new sessions and verify that
+each image has its own persistent save. The standalone Libretro host
+also verifies that TSROM's volatile RAM is absent from the save region.
 
 ## Windows x64 playback evidence
 
@@ -64,7 +67,10 @@ The available host reported zero connected physical gamepads.
 `tests/RunnerMedia` exercised the same SDL gamepad source with two virtual
 devices, including remapping, independent disconnect and hotplug. The
 interactive session ended when Windows Computer Use was stopped during
-follow-up input and file-picker checks.
+follow-up input and file-picker checks. The final mapper-enabled package
+was also built outside the repository and its DLL was exercised by the
+standalone Libretro host. The paced game session above used the qualified
+NROM development package.
 
 For a repeatable local playback report, set `SDNES_PLAYBACK_REPORT` to an
 output JSON path and `SDNES_PLAYBACK_SECONDS` to an optional observation

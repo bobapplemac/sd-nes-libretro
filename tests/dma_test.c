@@ -14,7 +14,7 @@ static void check(bool pass, const char *description)
 static SdnesCpuTransfer close_cycle(SdnesRp2a03 *chip, uint8_t value)
 {
     SdnesBusSample sample = {.value = value, .driven = 0xff, .known = 0xff};
-    SdnesCpuTransfer transfer = sdnes_rp2a03_clock(chip, 24, true, true, sample, false);
+    SdnesCpuTransfer transfer = sdnes_rp2a03_clock(chip, 24, true, true, true, sample, false);
     int drive;
     check(sdnes_rp2a03_publish_strobe(chip, true, &drive) && drive == SDNES_BUS_RELEASED,
           "CPU cycle boundary publishes new address and releases old write drive");
@@ -66,12 +66,12 @@ static void check_oam_dma(bool initial_get)
             int drive;
             SdnesBusSample unused = {0};
             check(sdnes_rp2a03_next_strobe(&chip) == 9, "M2 rise is first in the OAM PUT cycle");
-            sdnes_rp2a03_clock(&chip, 9, true, true, unused, false);
+            sdnes_rp2a03_clock(&chip, 9, true, true, true, unused, false);
             check(sdnes_rp2a03_m2_high(&chip, true) &&
                   sdnes_rp2a03_publish_strobe(&chip, true, &drive) && drive == SDNES_BUS_RELEASED,
                   "OAM write M2 rises three transitions before data drive");
             check(sdnes_rp2a03_next_strobe(&chip) == 3, "Write data drive scheduled at phase 12");
-            sdnes_rp2a03_clock(&chip, 12, true, true, unused, false);
+            sdnes_rp2a03_clock(&chip, 12, true, true, true, unused, false);
             check(sdnes_rp2a03_publish_strobe(&chip, true, &drive) && drive == value,
                   "OAM write drives the prior read byte");
             close_cycle(&chip, value);
@@ -127,11 +127,11 @@ static void check_internal_status(void)
     chip.apu.frame_interrupt_status = true;
     chip.apu.frame_interrupt_requested = true;
     SdnesBusSample undefined = {0};
-    check(sdnes_rp2a03_clock(&chip, 24, true, true, undefined, false) == RP2A03_NO_TRANSFER &&
+    check(sdnes_rp2a03_clock(&chip, 24, true, true, true, undefined, false) == RP2A03_NO_TRANSFER &&
           chip.cpu.a == 0x60 && chip.internal_data == 0x20 &&
           !chip.apu.frame_interrupt_requested, "$4015 acknowledges using the internal data path");
     sdnes_rp2a03_publish_cycle(&chip, true);
-    check(sdnes_rp2a03_clock(&chip, 24, true, true, undefined, false) == RP2A03_UNDEFINED_READ,
+    check(sdnes_rp2a03_clock(&chip, 24, true, true, true, undefined, false) == RP2A03_UNDEFINED_READ,
           "Undefined external read is reported before core or DMA advances");
 }
 

@@ -14,6 +14,7 @@ struct SdnesCartridge {
     size_t chr_size;
     SdnesCartridgeBoard board;
     bool vertical_mirroring;
+    bool alternate_irq;
     uint8_t rom[];
 };
 
@@ -64,6 +65,33 @@ static bool read_rom_size(uint8_t low, unsigned int high, size_t bank_size,
     return true;
 }
 
+static bool classify_mmc3(const uint8_t *header, size_t prg_size, size_t chr_size,
+                          SdnesCartridgeBoard *board)
+{
+    unsigned int submapper = header[8] >> 4;
+    if ((submapper != 0 && submapper != 4) ||
+        (prg_size != 131072u && prg_size != 262144u && prg_size != 524288u))
+        return false;
+
+    bool battery = (header[6] & 2u) != 0;
+    if (chr_size == 0 && header[11] == 0x07u && !battery && header[10] == 0) {
+        *board = SDNES_MMC3_TGROM;
+        return true;
+    }
+
+    if (chr_size < 8192u || chr_size > 262144u || (chr_size & (chr_size - 1u)) != 0 || header[11] != 0)
+        return false;
+    if (!battery && header[10] == 0)
+        *board = SDNES_MMC3_TLROM;
+    else if (!battery && header[10] == 0x07u)
+        *board = SDNES_MMC3_TSROM;
+    else if (battery && header[10] == 0x70u)
+        *board = SDNES_MMC3_TKROM;
+    else
+        return false;
+    return true;
+}
+
 SdnesCartridgeResult sdnes_cartridge_load(const void *image, size_t size,
                                          SdnesCartridge **cartridge)
 {
@@ -81,7 +109,7 @@ SdnesCartridgeResult sdnes_cartridge_load(const void *image, size_t size,
     if (nes20)
         mapper |= (header[8] & 0x0fu) << 8;
     if ((!nes20 && format != 0) || (header[6] & 0x0cu) != 0 ||
-        (header[7] & 3u) != 0 || (mapper != 0 && (mapper != 1 || !nes20)))
+        (header[7] & 3u) != 0 || (mapper != 0 && (!nes20 || (mapper != 1 && mapper != 4))))
         return SDNES_CARTRIDGE_UNSUPPORTED;
     if (mapper == 0 && ((header[6] & 2u) != 0 ||
         (nes20 && (header[8] != 0 || header[10] != 0 || header[11] != 0))))
@@ -100,6 +128,9 @@ SdnesCartridgeResult sdnes_cartridge_load(const void *image, size_t size,
     if (mapper == 0) {
         if ((prg_size != PRG_BANK_SIZE && prg_size != 2u * PRG_BANK_SIZE) ||
             chr_size != CHR_ROM_SIZE)
+            return SDNES_CARTRIDGE_UNSUPPORTED;
+    } else if (mapper == 4) {
+        if (!classify_mmc3(header, prg_size, chr_size, &board))
             return SDNES_CARTRIDGE_UNSUPPORTED;
     } else {
         unsigned int submapper = header[8] >> 4;
@@ -127,6 +158,7 @@ SdnesCartridgeResult sdnes_cartridge_load(const void *image, size_t size,
     loaded->chr_size = chr_size;
     loaded->board = board;
     loaded->vertical_mirroring = (header[6] & 1u) != 0;
+    loaded->alternate_irq = mapper == 4 && (header[8] >> 4) == 4;
     memcpy(loaded->rom, header + HEADER_SIZE, prg_size + chr_size);
     *cartridge = loaded;
     return SDNES_CARTRIDGE_OK;
@@ -140,6 +172,26 @@ void sdnes_cartridge_free(SdnesCartridge *cartridge)
 SdnesCartridgeBoard sdnes_cartridge_board(const SdnesCartridge *cartridge)
 {
     return cartridge->board;
+}
+
+bool sdnes_cartridge_is_mmc3(SdnesCartridgeBoard board)
+{
+    return board >= SDNES_MMC3_TLROM && board <= SDNES_MMC3_TGROM;
+}
+
+bool sdnes_cartridge_mmc3_has_prg_ram(SdnesCartridgeBoard board)
+{
+    return board == SDNES_MMC3_TSROM || board == SDNES_MMC3_TKROM;
+}
+
+bool sdnes_cartridge_alternate_irq(const SdnesCartridge *cartridge)
+{
+    return cartridge->alternate_irq;
+}
+
+bool sdnes_cartridge_vertical_mirroring(const SdnesCartridge *cartridge)
+{
+    return cartridge->vertical_mirroring;
 }
 
 size_t sdnes_cartridge_prg_size(const SdnesCartridge *cartridge)

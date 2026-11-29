@@ -34,8 +34,9 @@ static void CheckBattery(string directory)
     Directory.CreateDirectory(directory);
     var storage = new Storage(directory);
     byte[] firstRom = Mmc1Image(1);
-    byte[] secondRom = Mmc1Image(2);
+    byte[] secondRom = Mmc3Image();
     File.WriteAllBytes(Path.Combine(directory, "battery.nes"), firstRom);
+    File.WriteAllBytes(Path.Combine(directory, "mmc3-battery.nes"), secondRom);
 
     using (var core = new CoreSession((_, _, _, _) => { }, (_, _) => { }))
     {
@@ -56,8 +57,15 @@ static void CheckBattery(string directory)
         Require(core.BatteryRam()[0] == 2, "A new session didn't restore the saved byte.");
         cartridge.Load(secondRom, () => { });
         Require(core.BatteryRam()[0] == 1, "The second game didn't retain its separate save.");
+        core.Run(0, 0);
+        cartridge.Save();
     }
-    Console.WriteLine("Runner save RAM passed two game changes and a new Libretro session.");
+    using (var core = new CoreSession((_, _, _, _) => { }, (_, _) => { }))
+    {
+        new CartridgeSession(core, storage).Load(secondRom, () => { });
+        Require(core.BatteryRam()[0] == 2, "A new session didn't restore the MMC3 save.");
+    }
+    Console.WriteLine("Runner MMC1 and MMC3 save RAM passed game changes, save on close, and new sessions.");
 
     static void Require(bool condition, string message)
     {
@@ -76,6 +84,20 @@ static void CheckBattery(string directory)
         program.CopyTo(rom, header + prg - 16384);
         rom[header + prg - 3] = 0xc0;
         rom[^1] = identity;
+        return rom;
+    }
+
+    static byte[] Mmc3Image()
+    {
+        const int header = 16;
+        const int prg = 128 * 1024;
+        byte[] rom = new byte[header + prg + 8192];
+        byte[] fields = [0x4e, 0x45, 0x53, 0x1a, 8, 1, 0x42, 8, 0, 0, 0x70];
+        fields.CopyTo(rom, 0);
+        // SEI, enable PRG RAM, increment $6000 once, then spin.
+        byte[] program = [0x78, 0xa9, 0x80, 0x8d, 0x01, 0xa0, 0xee, 0x00, 0x60, 0x4c, 0x09, 0xe0];
+        program.CopyTo(rom, header + prg - 8192);
+        rom[header + prg - 3] = 0xe0;
         return rom;
     }
 }

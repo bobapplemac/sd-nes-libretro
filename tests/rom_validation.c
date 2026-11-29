@@ -60,6 +60,17 @@ static bool run_accuracy_coin(SdnesBoard *board)
     return true;
 }
 
+static bool run_mapperel(SdnesBoard *board)
+{
+    if (!advance_to(board, 80000000))
+        return false;
+    /* The v0.02 linker layout places the fixture's published result at $17. */
+    for (unsigned int offset = 0x17; offset <= 0x20; ++offset)
+        printf("%02x", (unsigned int)sdnes_ram_read(&board->wram, (uint16_t)offset));
+    putchar('\n');
+    return true;
+}
+
 static bool wait_for_test_status(SdnesBoard *board, uint64_t end, bool reset_request, uint8_t *status)
 {
     uint8_t report[4] = {0};
@@ -136,13 +147,15 @@ static bool parse_edge(const char *text, uint64_t *edge)
 int main(int argc, char **argv)
 {
     bool accuracy = argc == 3 && strcmp(argv[1], "accuracy-coin") == 0;
+    bool mapperel = argc == 3 && strcmp(argv[1], "mapperel") == 0;
     uint64_t end = 0;
     uint64_t reset = 0;
     bool blargg = (argc == 5 || argc == 6) && strcmp(argv[1], "blargg") == 0 &&
                   parse_edge(argv[3], &end) && parse_edge(argv[4], &reset) && reset < end &&
                   (argc == 5 || strcmp(argv[5], "check-apu-age") == 0);
-    if (!accuracy && !blargg) {
+    if (!accuracy && !blargg && !mapperel) {
         fputs("Usage: rom_validation accuracy-coin <rom>\n"
+              "       rom_validation mapperel <rom>\n"
               "       rom_validation blargg <rom> <end-edge> <reset-edge> [check-apu-age]\n", stderr);
         return EXIT_FAILURE;
     }
@@ -153,8 +166,15 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     SdnesBoard board;
-    bool passed = sdnes_board_power(&board, cartridge, 0, true) &&
-                  (accuracy ? run_accuracy_coin(&board) : run_blargg(&board, end, reset, argc == 6));
+    bool passed = sdnes_board_power(&board, cartridge, 0, true);
+    if (passed) {
+        if (accuracy)
+            passed = run_accuracy_coin(&board);
+        else if (mapperel)
+            passed = run_mapperel(&board);
+        else
+            passed = run_blargg(&board, end, reset, argc == 6);
+    }
     sdnes_cartridge_free(cartridge);
     return passed && fflush(stdout) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

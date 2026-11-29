@@ -3,9 +3,9 @@
 SD-NES-Libretro is a C17 NTSC NES-CPU-07 emulator derived from SD-NES-Turbo.
 The native engine and standard Libretro library support the qualified
 NROM-128 and NROM-256 iNES and NES 2.0 boards with horizontal or vertical
-mirroring, plus the documented NES 2.0 MMC1 configurations. See the
-[NROM baseline](docs/reference-baseline.md) and [MMC1 qualification](docs/mmc1.md)
-for Windows x64 results and supported boards.
+mirroring, plus qualified NES 2.0 configurations for MMC1 and MMC3.
+The [qualification summary](docs/qualification.md) lists supported boards,
+source revisions, Windows x64 results and remaining review items.
 
 ## Windows companion
 

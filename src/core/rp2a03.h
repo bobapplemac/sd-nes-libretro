@@ -55,7 +55,7 @@ unsigned int sdnes_rp2a03_next_strobe(const SdnesRp2a03 *chip);
 bool sdnes_rp2a03_m2_high(const SdnesRp2a03 *chip, bool reset_released);
 bool sdnes_rp2a03_controller_overlap(const SdnesRp2a03 *chip);
 SdnesCpuTransfer sdnes_rp2a03_clock(SdnesRp2a03 *chip, unsigned int phase,
-                                   bool reset_released, bool nmi_n,
+                                   bool reset_released, bool nmi_n, bool cartridge_irq_n,
                                    SdnesBusSample previous_data, bool wram_driving_oam);
 int sdnes_rp2a03_publish_cycle(SdnesRp2a03 *chip, bool reset_released);
 bool sdnes_rp2a03_publish_strobe(SdnesRp2a03 *chip, bool reset_released, int *data_drive);

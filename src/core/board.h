@@ -4,6 +4,7 @@
 #include "cartridge.h"
 #include "controller.h"
 #include "mmc1.h"
+#include "mmc3.h"
 #include "ppu.h"
 #include "ram.h"
 #include "reset.h"
@@ -25,7 +26,8 @@ typedef enum {
     SDNES_FAULT_PPU_ADDRESS,
     SDNES_FAULT_WRAM_WRITE,
     SDNES_FAULT_CIRAM_WRITE,
-    SDNES_FAULT_CARTRIDGE_WRITE
+    SDNES_FAULT_CARTRIDGE_WRITE,
+    SDNES_FAULT_CARTRIDGE_CHR_WRITE
 } SdnesBoardFaultKind;
 
 typedef struct {
@@ -47,7 +49,11 @@ typedef struct {
     bool controller_connected[2];
     const SdnesCartridge *cartridge;
     SdnesCartridgeBoard cartridge_board;
-    SdnesMmc1 mmc1;
+    bool has_mmc3;
+    union {
+        SdnesMmc1 mmc1;
+        SdnesMmc3 mmc3;
+    } mapper;
 
     SdnesCpuMemorySelection cpu_selection;
     uint16_t ppu_address;

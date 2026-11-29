@@ -339,6 +339,58 @@ static void check_mmc1_save(const Api *api, bool battery)
     free(image);
 }
 
+static void check_mmc3_ram(const Api *api, bool battery)
+{
+    enum { HEADER = 16, PRG = 131072, CHR = 8192, RAM = 8192 };
+    static const uint8_t program[] = {
+        0x78,
+        0xa9, 0x80, 0x8d, 0x01, 0xa0, /* Enable writes. */
+        0xad, 0x00, 0x60, 0x85, 0x00,
+        0xa9, 0xa7, 0x8d, 0xff, 0x7f,
+        0xa9, 0xc0, 0x8d, 0x01, 0xa0, /* Protect writes and keep reads enabled. */
+        0xa9, 0x11, 0x8d, 0xff, 0x7f,
+        0xad, 0xff, 0x7f, 0x85, 0x01,
+        0xa9, 0x00, 0x8d, 0x01, 0xa0, /* Disconnect the RAM from the CPU bus. */
+        0xad, 0xff, 0x7f, 0x85, 0x02,
+        0x4c, 0, 0xe0
+    };
+    uint8_t *image = calloc(HEADER + PRG + CHR, 1);
+    check(image != NULL, "Allocate an MMC3 RAM fixture");
+    memcpy(image, "NES\x1a", 4);
+    image[4] = 8;
+    image[5] = 1;
+    image[6] = battery ? 0x42 : 0x40;
+    image[7] = 8;
+    image[10] = battery ? 0x70 : 0x07;
+    uint8_t *last_bank = image + HEADER + PRG - 8192;
+    memcpy(last_bank, program, sizeof program);
+    last_bank[sizeof program - 2u] = sizeof program - 3u;
+    image[HEADER + PRG - 3] = 0xe0;
+
+    struct retro_game_info game_info = {.data = image, .size = HEADER + PRG + CHR};
+    check(api->retro_load_game(&game_info), "Load admitted MMC3 PRG RAM geometry");
+    uint8_t *ram = api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    check(api->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM) == (battery ? RAM : 0) &&
+          (ram != NULL) == battery, "MMC3 save region belongs only to TKROM");
+    if (ram != NULL)
+        ram[0] = 0x59;
+    run(api, true, true);
+    const uint8_t *wram = api->retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+    check(wram[0] == (battery ? 0x59 : 0) && wram[1] == 0xa7 && wram[2] == 0x7f,
+          "MMC3 honors write-enable, write-protect, and disabled RAM on the actual bus");
+    if (ram != NULL) {
+        check(ram[RAM - 1] == 0xa7, "Libretro and the MMC3 guest share battery storage");
+        api->retro_reset();
+        run(api, true, true);
+        check(ram == api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) &&
+              ram[0] == 0x59 && ram[RAM - 1] == 0xa7, "MMC3 warm reset retains battery storage");
+    }
+    api->retro_unload_game();
+    check(api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) == NULL &&
+          api->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0, "Unloaded MMC3 save region is empty");
+    free(image);
+}
+
 int main(int argc, char **argv)
 {
     check(argc == 2, "Usage: libretro_host <shared-library>");
@@ -381,6 +433,8 @@ int main(int argc, char **argv)
           "Fallback pixel and audio callback formats preserve the PCM stream");
     check_mmc1_save(&api, true);
     check_mmc1_save(&api, false);
+    check_mmc3_ram(&api, true);
+    check_mmc3_ram(&api, false);
     api.retro_deinit();
     api.retro_deinit();
     close_library(module);

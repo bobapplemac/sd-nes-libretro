@@ -122,6 +122,32 @@ static void check_mmc1(void)
     sdnes_cartridge_free(cartridge);
 }
 
+static void check_mmc3_headers(void)
+{
+    enum { CHR_RAM_IMAGE = HEADER + 131072 };
+    uint8_t *image = calloc(CHR_RAM_IMAGE, 1);
+    check(image != NULL, "Allocate an MMC3 CHR RAM image");
+    memcpy(image, "NES\x1a", 4);
+    image[4] = 8;
+    image[6] = 0x40;
+    check_error(image, CHR_RAM_IMAGE, SDNES_CARTRIDGE_UNSUPPORTED);
+    image[7] = 8;
+    check_error(image, CHR_RAM_IMAGE, SDNES_CARTRIDGE_UNSUPPORTED);
+    image[11] = 9;
+    check_error(image, CHR_RAM_IMAGE, SDNES_CARTRIDGE_UNSUPPORTED);
+    image[11] = 7;
+    image[8] = 0x10;
+    check_error(image, CHR_RAM_IMAGE, SDNES_CARTRIDGE_UNSUPPORTED);
+    image[8] = 0x40;
+    check_error(image, CHR_RAM_IMAGE - 1u, SDNES_CARTRIDGE_INVALID);
+    SdnesCartridge *cartridge = NULL;
+    check(sdnes_cartridge_load(image, CHR_RAM_IMAGE, &cartridge) == SDNES_CARTRIDGE_OK &&
+          sdnes_cartridge_board(cartridge) == SDNES_MMC3_TGROM &&
+          sdnes_cartridge_alternate_irq(cartridge), "Explicit MMC3 alternate IRQ with TGROM CHR RAM");
+    sdnes_cartridge_free(cartridge);
+    free(image);
+}
+
 int main(void)
 {
     for (unsigned int banks = 1; banks <= 2; ++banks) {
@@ -155,5 +181,6 @@ int main(void)
     sdnes_cartridge_free(cartridge);
     sdnes_cartridge_free(NULL);
     check_mmc1();
+    check_mmc3_headers();
     return EXIT_SUCCESS;
 }

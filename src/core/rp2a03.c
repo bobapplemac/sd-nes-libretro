@@ -263,10 +263,10 @@ static SdnesCpuTransfer complete_dma_cycle(SdnesRp2a03 *chip, SdnesBusSample bus
     }
 }
 
-static SdnesCpuTransfer complete_cycle(SdnesRp2a03 *chip, SdnesBusSample bus, bool wram_driving_oam)
+static SdnesCpuTransfer complete_cycle(SdnesRp2a03 *chip, SdnesBusSample bus, bool wram_driving_oam,
+                                        bool cartridge_irq_n)
 {
-    /* The NROM cartridge leaves /IRQ undriven. */
-    sdnes_cpu_sample_irq(&chip->cpu, !chip->apu.frame_interrupt_requested &&
+    sdnes_cpu_sample_irq(&chip->cpu, cartridge_irq_n && !chip->apu.frame_interrupt_requested &&
                                     !chip->apu.dmc.interrupt_requested);
     if (chip->bus_owner != RP2A03_CORE)
         return complete_dma_cycle(chip, bus, wram_driving_oam);
@@ -290,7 +290,7 @@ static SdnesCpuTransfer complete_cycle(SdnesRp2a03 *chip, SdnesBusSample bus, bo
 }
 
 SdnesCpuTransfer sdnes_rp2a03_clock(SdnesRp2a03 *chip, unsigned int phase,
-                                   bool reset_released, bool nmi_n,
+                                   bool reset_released, bool nmi_n, bool cartridge_irq_n,
                                    SdnesBusSample previous_data, bool wram_driving_oam)
 {
     if (phase == NMI_SAMPLE_PHASE && reset_released)
@@ -301,7 +301,7 @@ SdnesCpuTransfer sdnes_rp2a03_clock(SdnesRp2a03 *chip, unsigned int phase,
     if (!chip->cycle_boundary || !reset_released)
         return RP2A03_NO_TRANSFER;
 
-    SdnesCpuTransfer transfer = complete_cycle(chip, previous_data, wram_driving_oam);
+    SdnesCpuTransfer transfer = complete_cycle(chip, previous_data, wram_driving_oam, cartridge_irq_n);
     if (transfer == RP2A03_UNDEFINED_READ)
         return transfer;
 

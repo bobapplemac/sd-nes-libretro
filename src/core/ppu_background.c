@@ -52,7 +52,7 @@ static uint16_t attribute_address(SdnesPpu *ppu)
     return (uint16_t)(0x23c0u | (v & 0x0c00u) | ((v >> 4) & 0x0038u) | ((v >> 2) & 7u));
 }
 
-static uint16_t background_pattern_address(const SdnesPpu *ppu)
+uint16_t sdnes_ppu_background_pattern_address(const SdnesPpu *ppu)
 {
     unsigned int table = (ppu->control & 0x10u) != 0 ? 0x1000u : 0u;
     unsigned int fine_y = (ppu->v >> 12) & 7u;
@@ -79,11 +79,11 @@ bool sdnes_ppu_rendering_fetch(SdnesPpu *ppu, uint16_t nametable_before_scroll,
             target = PPU_READ_ATTRIBUTE;
             break;
         case 5:
-            address = background_pattern_address(ppu);
+            address = sdnes_ppu_background_pattern_address(ppu);
             target = PPU_READ_PATTERN_LOW;
             break;
         case 7:
-            address = (uint16_t)(background_pattern_address(ppu) + 8u);
+            address = (uint16_t)(sdnes_ppu_background_pattern_address(ppu) + 8u);
             target = PPU_READ_PATTERN_HIGH;
             break;
         default:
