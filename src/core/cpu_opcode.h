@@ -1,0 +1,32 @@
+#ifndef SDNES_CPU_OPCODE_H
+#define SDNES_CPU_OPCODE_H
+
+#include <stdint.h>
+
+typedef enum {
+    OP_ADC, OP_AND, OP_ASL, OP_BCC, OP_BCS, OP_BEQ, OP_BIT, OP_BMI, OP_BNE,
+    OP_BPL, OP_BRK, OP_BVC, OP_BVS, OP_CLC, OP_CLD, OP_CLI, OP_CLV, OP_CMP,
+    OP_CPX, OP_CPY, OP_DEC, OP_DEX, OP_DEY, OP_EOR, OP_INC, OP_INX, OP_INY,
+    OP_JMP, OP_JSR, OP_LDA, OP_LDX, OP_LDY, OP_LSR, OP_NOP, OP_ORA, OP_PHA,
+    OP_PHP, OP_PLA, OP_PLP, OP_ROL, OP_ROR, OP_RTI, OP_RTS, OP_SBC, OP_SEC,
+    OP_SED, OP_SEI, OP_STA, OP_STX, OP_STY, OP_TAX, OP_TAY, OP_TSX, OP_TXA,
+    OP_TXS, OP_TYA, OP_JAM, OP_SLO, OP_RLA, OP_SRE, OP_RRA, OP_SAX, OP_LAX,
+    OP_DCP, OP_ISC, OP_ANC, OP_ALR, OP_ARR, OP_ANE, OP_LXA, OP_AXS, OP_AHX,
+    OP_TAS, OP_SHY, OP_SHX, OP_LAS
+} SdnesOperation;
+
+typedef enum {
+    ADDR_IMPLIED, ADDR_ACCUMULATOR, ADDR_IMMEDIATE, ADDR_RELATIVE,
+    ADDR_ZERO_PAGE, ADDR_ZERO_PAGE_X, ADDR_ZERO_PAGE_Y, ADDR_ABSOLUTE,
+    ADDR_ABSOLUTE_X, ADDR_ABSOLUTE_Y, ADDR_INDIRECT, ADDR_INDEXED_INDIRECT_X,
+    ADDR_INDIRECT_INDEXED_Y
+} SdnesAddressing;
+
+typedef struct {
+    SdnesOperation operation;
+    SdnesAddressing addressing;
+} SdnesOpcode;
+
+SdnesOpcode sdnes_cpu_decode(uint8_t opcode);
+
+#endif

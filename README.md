@@ -2,7 +2,8 @@
 
 SD-NES-Libretro is a C17 port in development for the NTSC NES-CPU-07. The
 current native target contains the NROM cartridge loader and address
-mapping, bus resolution, SRAM, controllers and console reset. To reproduce
+mapping, bus resolution, SRAM, controllers, console reset and the
+RP2A03G instruction sequencer. To reproduce
 the reference replay and see the qualification status,
 read the [reference baseline](docs/reference-baseline.md).
 
@@ -26,6 +27,14 @@ Use a separate build directory for `Debug` or for Debug with
 `-DSDNES_SANITIZE=ON`. When running the Windows sanitizer build, keep the
 LLVM-MinGW binaries on PATH for the sanitizer runtime. Native builds require
 no ROMs, reference checkouts or managed runtime.
+
+The optional full CPU vector test takes the native `cpu_vectors` executable
+and directory containing the pinned `nes6502/v1` JSON files. Use the exact Git
+blob bytes. On Windows, disable CRLF conversion when checking out the corpus.
+
+```sh
+python tests/run_cpu_vectors.py out/release/cpu_vectors.exe .deps/65x02/nes6502/v1
+```
 
 The C cartridge code is derived from Andrew Moore's MIT-licensed SD-NES
 and SD-NES-Turbo. See [LICENSE](LICENSE) and the exact source references in

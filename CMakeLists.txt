@@ -25,6 +25,9 @@ add_library(sdnes_core STATIC
     src/core/bus.c
     src/core/cartridge.c
     src/core/controller.c
+    src/core/cpu.c
+    src/core/cpu_alu.c
+    src/core/cpu_opcode.c
     src/core/ram.c
     src/core/reset.c)
 target_include_directories(sdnes_core PUBLIC src/core)
@@ -38,4 +41,9 @@ if(BUILD_TESTING)
     add_executable(board_parts_test tests/board_parts_test.c)
     target_link_libraries(board_parts_test PRIVATE sdnes_core)
     add_test(NAME board_parts COMMAND board_parts_test)
+    add_executable(cpu_test tests/cpu_test.c)
+    target_link_libraries(cpu_test PRIVATE sdnes_core)
+    add_test(NAME cpu_cycles COMMAND cpu_test)
+    add_executable(cpu_vectors tests/cpu_vectors.c)
+    target_link_libraries(cpu_vectors PRIVATE sdnes_core)
 endif()

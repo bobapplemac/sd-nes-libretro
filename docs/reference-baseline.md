@@ -43,7 +43,7 @@ in a separate exported tree. At offset 0 the harness replayed the first
 unequal interval and found the changed controller shift register at
 transition 1,387,248, after the checkpoint at 1,376,256.
 
-These are reference comparisons. Native timing, full CPU vectors, Blargg,
+These are reference comparisons. Native motherboard timing, Blargg,
 AccuracyCoin, deterministic A/V and game boot qualification remain pending.
 External inputs to use are the SingleStepTests NES6502 vectors at
 `2f6980a2d95757486c7bee24355c360e40e2a224`, the Blargg mirror at
@@ -51,6 +51,8 @@ External inputs to use are the SingleStepTests NES6502 vectors at
 `fa5e13463e497626cc3c460662f9d56a08d75603` with ROM SHA-256
 `76081aeafa8e0df857eb7cace90a826cb562282aabed3b42123d5b8bd9a9d622`.
 The pinned references contain the per-file vector and Blargg manifests.
+All eight Blargg files and the AccuracyCoin ROM are present in ignored local
+storage and matched the reference hashes.
 
 ## Local ROM identities
 
@@ -91,3 +93,25 @@ closing sample, partial bus retention, qualified NROM and controller
 contention, active-low controller shift and live load, SRAM write-window
 ordering and one-cycle reset. CPU- and PPU-driven integration cases from
 the inherited tests still require the native motherboard.
+
+## Native instruction sequencer
+
+The C sequencer, decoder and ALU translate Turbo's
+`src/SDNES.Core/Hardware/Cpu/CpuCore*.cs` and `ProcessorStatusFlag.cs`.
+The native CPU tests cover the three stack reads during reset, interrupt
+polling before CLI updates I, an NMI edge redirecting an IRQ entry, and
+the unstable SHX store's response to a held tentative read. These pass
+the Windows Debug, Release and ASan/UBSan builds. Clang static analysis
+reported no findings.
+
+Both Windows Release and ASan/UBSan runs passed all 2,560,000 pinned
+SingleStepTests scenarios across all 256 opcodes. The driver verifies
+the inherited `CpuVectorManifest.csv` file hashes, compares every cycle
+against the flat fixture memory and checks final memory and registers.
+Stored P ignores the stack-only bits, and JAM must retain its `$FFFF`
+read after the recorded cycle prefix. Vector source data remains local
+and is MIT-licensed by SingleStepTests.
+
+The Windows Git checkout initially converted the JSON files to CRLF and
+failed the first hash check. Exporting the exact LF blob bytes resolved it
+without weakening the hash comparison.
