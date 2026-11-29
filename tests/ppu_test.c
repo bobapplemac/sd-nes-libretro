@@ -854,6 +854,20 @@ static void check_control_pattern_boundary(bool before_fetch)
           "The fetched tile byte comes from the bank selected at the address phase");
 }
 
+static void start_cpu_after_ppu(SdnesBoard *board)
+{
+    SdnesPpu *ppu = &board->ppu;
+    board->master_transition = ppu->master_transition;
+    sdnes_bus_set_chip(&board->ppu_ad, sdnes_ppu_publish_memory(ppu));
+    if (ppu->memory_strobes.read)
+        sdnes_bus_set_external(&board->ppu_ad, 0);
+    sdnes_bus_resolve(&board->ppu_ad, 0);
+    board->ppu_address = ppu->current_access.address;
+    board->reset.released = true;
+    sdnes_rp2a03_apply_reset(&board->cpu, true);
+    sdnes_bus_set_chip(&board->cpu_data, sdnes_rp2a03_publish_cycle(&board->cpu, true));
+}
+
 static void check_board_control_write(unsigned int write_data_dot, unsigned int boundary_dot,
                                       uint8_t value, unsigned int expected_address_bit)
 {
@@ -872,16 +886,7 @@ static void check_board_control_write(unsigned int write_data_dot, unsigned int 
     start_warm(ppu);
     write_register(ppu, 1, 0x08);
     advance_dots(ppu, 341u + write_data_dot - 38u, 0);
-    board.master_transition = ppu->master_transition;
-    int ppu_drive = sdnes_ppu_publish_memory(ppu);
-    sdnes_bus_set_chip(&board.ppu_ad, ppu_drive);
-    if (ppu->memory_strobes.read)
-        sdnes_bus_set_external(&board.ppu_ad, 0);
-    sdnes_bus_resolve(&board.ppu_ad, 0);
-    board.ppu_address = ppu->current_access.address;
-    board.reset.released = true;
-    sdnes_rp2a03_apply_reset(&board.cpu, true);
-    sdnes_bus_set_chip(&board.cpu_data, sdnes_rp2a03_publish_cycle(&board.cpu, true));
+    start_cpu_after_ppu(&board);
 
     bool saw_boundary = false;
     bool saw_write = false;
@@ -911,6 +916,69 @@ static void check_board_control_write(unsigned int write_data_dot, unsigned int 
         }
     }
     check(saw_boundary && saw_write && closed, "The production board scheduler reaches all three observed events");
+    sdnes_cartridge_free(cartridge);
+}
+
+static void advance_board_to_dot(SdnesBoard *board, unsigned int dot)
+{
+    for (unsigned int edge = 0; board->ppu.dot < dot && edge < 341u * 8u; ++edge)
+        check(sdnes_board_advance(board, 1), "The PPUDATA overlap fixture must settle without a bus fault");
+    check(board->ppu.scanline == 0 && board->ppu.dot == dot, "The scheduler reaches the observed overlap dot");
+}
+
+static void check_renderer_ppudata(unsigned int close_dot)
+{
+    enum { HEADER = 16, PRG = 16384, CHR = 8192 };
+    uint8_t image[HEADER + PRG + CHR] = {0x4e, 0x45, 0x53, 0x1a, 1, 1};
+    static const uint8_t program[] = {0xad, 0x07, 0x20, 0x4c, 0x03, 0x80}; /* LDA $2007; JMP $8003 */
+    memcpy(image + HEADER, program, sizeof program);
+    image[HEADER + 0x3ffd] = 0x80;
+    image[HEADER + PRG] = 0xa5;
+    image[HEADER + PRG + 0xff] = 0x80;
+    SdnesCartridge *cartridge = NULL;
+    SdnesBoard board;
+    check(sdnes_cartridge_load(image, sizeof image, &cartridge) == SDNES_CARTRIDGE_OK &&
+          sdnes_board_power(&board, cartridge, 0, true), "Power on the renderer and PPUDATA overlap fixture");
+    SdnesPpu *ppu = &board.ppu;
+    start_warm(ppu);
+
+    board.ciram.bytes[0x3c7] = 0xff;
+    board.ciram.bytes[0x3ff] = 0x5a;
+    advance_dots(ppu, 12, 0); /* The reference fixture spends this time on two nametable writes. */
+    write_register(ppu, 5, 0);
+    write_register(ppu, 5, 0);
+    write_register(ppu, 1, 0x0a);
+    /* Reset and LDA absolute together consume eleven CPU cycles before the read closes. */
+    advance_dots(ppu, 341u - ppu->dot + close_dot - 33u, 0);
+    start_cpu_after_ppu(&board);
+
+    advance_board_to_dot(&board, close_dot);
+    check(board.cpu.cpu.a == 0 && ppu->rendering_read_strobe_dots != 0,
+          "The CPU reads the old buffer and releases the rendering-time PPUDATA access");
+    bool immediate_overlap = close_dot == 225;
+    advance_board_to_dot(&board, 228);
+    check(ppu->memory_strobes.read &&
+          board.ppu_address == (immediate_overlap ? 0x23c7 : 0x23ff) &&
+          board.ppu_ad.sample.value == (immediate_overlap ? 0xff : 0x5a),
+          "The attribute data exhibits the renderer and CPU strobe order on the same bus");
+
+    advance_board_to_dot(&board, 229);
+    uint16_t pattern_address = immediate_overlap ? 0x00ff : 0x0000;
+    check(ppu->memory_strobes.latch_address && ppu->memory_strobes.read == immediate_overlap &&
+          board.ppu_address == pattern_address, "ALE captures the hybrid or ordinary pattern address");
+    if (immediate_overlap)
+        check(board.ppu_overlap_capture_transition == board.master_transition,
+              "The overlapping address was captured on this transition");
+    for (unsigned int i = 0; i < 7; ++i) {
+        check(sdnes_board_advance(&board, 1) && board.ppu_address == pattern_address,
+              "The address stays latched through the remaining transitions of the dot");
+    }
+    advance_board_to_dot(&board, 230);
+    uint8_t pattern = immediate_overlap ? 0x80 : 0xa5;
+    check(!ppu->memory_strobes.latch_address && ppu->memory_strobes.read && board.ppu_ad.sample.value == pattern,
+          "The shared AD bus delivers the selected CHR byte on the data strobe");
+    advance_board_to_dot(&board, 231);
+    check(ppu->vram_read_buffer == pattern, "The refill buffer receives the selected CHR byte");
     sdnes_cartridge_free(cartridge);
 }
 
@@ -973,5 +1041,7 @@ int main(void)
     check_board_control_write(257, 257, 0x01, 0);
     check_board_control_write(324, 325, 0x10, 0x1000);
     check_board_control_write(325, 325, 0x10, 0);
+    check_renderer_ppudata(225);
+    check_renderer_ppudata(226);
     return EXIT_SUCCESS;
 }

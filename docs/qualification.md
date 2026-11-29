@@ -80,6 +80,9 @@ The production board scheduler also runs a CPU-written PPUCTRL change on
 both sides of the dot 257 horizontal copy and dot 325 pattern-bank latch.
 The PPU tests follow the first sprite dummy address across the scroll copy
 and the four background fetch phases through to visible palette selection.
+An actual CPU read of `$2007` closes on each side of the renderer overlap
+and verifies the attribute read, the stable latched CHR address, and the
+byte that reaches the refill buffer.
 
 The mapper comparisons include both IRQ behaviors in independent fixtures,
 timed cartridge IRQ and A12 observations, and battery-backed storage
