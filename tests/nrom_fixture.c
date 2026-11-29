@@ -55,6 +55,14 @@ static void make_nrom(uint8_t *image, const char *workload)
             0x4c, sizeof startup, 0x80
         };
         memcpy(loop, reads, sizeof reads);
+    } else if (strcmp(workload, "poll-controller") == 0) {
+        const uint8_t reads[] = {
+            0xa9, 1, 0x8d, 0x16, 0x40, 0xa9, 0, 0x8d, 0x16, 0x40,
+            0xa2, 8, 0xad, 0x16, 0x40, 0x4a, 0x26, 0x80, 0xca, 0xd0, 0xf7,
+            0xa5, 0x80, 0x05, 0x81, 0x85, 0x81,
+            0x4c, sizeof startup, 0x80
+        };
+        memcpy(loop, reads, sizeof reads);
     } else {
         loop[0] = 0x4c;
         loop[1] = sizeof startup;
@@ -67,7 +75,7 @@ SdnesCartridgeResult sdnes_fixture_load(const char *workload, SdnesCartridge **c
     static const size_t nrom128_size = HEADER_SIZE + PRG_BANK_SIZE + CHR_SIZE;
     uint8_t image[HEADER_SIZE + 2 * PRG_BANK_SIZE + CHR_SIZE + 1] = {0};
     if (strcmp(workload, "render") == 0 || strcmp(workload, "transfers") == 0 ||
-        strcmp(workload, "rendering-read") == 0) {
+        strcmp(workload, "rendering-read") == 0 || strcmp(workload, "poll-controller") == 0) {
         make_nrom(image, workload);
         return sdnes_cartridge_load(image, nrom128_size, cartridge);
     }

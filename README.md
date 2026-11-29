@@ -6,6 +6,12 @@ NROM-128 and NROM-256 iNES and NES 2.0 boards with horizontal or vertical
 mirroring. The [reference baseline](docs/reference-baseline.md) records
 Windows x64 qualification and remaining coverage.
 
+## Windows companion
+
+Build the Release core, then package the .NET 10 WinForms runner with
+`tools/Package-Runner.ps1`. The [Windows runner guide](docs/windows-runner.md)
+lists the pinned SDL3 download, controls, local storage and playback results.
+
 ## Build and test the native code
 
 Use CMake 3.25 or newer, Ninja, Clang and LLD. On Windows x64, use the

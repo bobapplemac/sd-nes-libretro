@@ -55,6 +55,13 @@ target_include_directories(sd_nes_libretro SYSTEM PRIVATE third_party/libretro)
 target_link_libraries(sd_nes_libretro PRIVATE sdnes_av)
 set_target_properties(sd_nes_libretro PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
 
+option(SDNES_BUILD_BENCHMARKS "Build the headless motherboard benchmark" OFF)
+if(SDNES_BUILD_BENCHMARKS)
+    add_executable(core_benchmark benchmarks/core_benchmark.c tests/nrom_fixture.c)
+    target_include_directories(core_benchmark PRIVATE tests)
+    target_link_libraries(core_benchmark PRIVATE sdnes_core)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(cartridge_test tests/cartridge_test.c)

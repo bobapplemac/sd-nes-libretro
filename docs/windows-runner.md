@@ -1,0 +1,96 @@
+# Windows companion
+
+SDNES.exe uses WinForms for the window and viewport, loads the standard
+Libretro DLL from its application directory, and uses SDL3 for audio and
+gamepads. Native callbacks stay on the WinForms thread. The viewport copies
+one XRGB8888 image per core frame. SDL receives one batch of signed 16-bit
+48 kHz stereo PCM per frame. A small SDL queue correction compensates for
+host audio-clock drift after PCM generation.
+
+## Build and run
+
+Install the Windows x64 .NET 10 SDK to build and the Windows Desktop Runtime
+10 to run a framework-dependent package. The tested versions are SDK 10.0.401
+and Windows Desktop Runtime 10.0.12. Build the native Release DLL first.
+
+Use the upstream SDL3 3.4.20 archive
+`SDL3-3.4.20-win32-x64.zip`, SHA-256
+`368bed8b24e44ad9ea372990814f2343fcfb9e468abb7f8f4a3bc146c7304752`.
+Extract its DLL and license to `.deps/sdl3-3.4.20` or pass their location with
+`-SdlDirectory`. The packager checks both files and copies the dependency
+notices. [SDL 3.4.20 release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20)
+
+```powershell
+./tools/Package-Runner.ps1 -Core out/release/sd_nes_libretro.dll
+./dist/win-x64/SDNES.exe 'C:/path/to/local/game.nes'
+```
+
+The default package is `dist/win-x64`. Copy the whole directory to move the
+application. Double-click SDNES.exe or supply a ROM path. Use **File → Open
+ROM…** (Ctrl+O), Ctrl+P to pause or resume, Ctrl+R to reset, F11 to enter
+fullscreen, and Escape to restore the window. **Settings** opens separate
+dialogs for controller bindings and volume. Ctrl+M toggles mute. The
+first keyboard defaults are X/Z for A/B, Backspace/Enter for Select/Start,
+and the arrow keys. The first two SDL gamepads fill the two controller
+ports. Keyboard and gamepad mappings apply independently to each port.
+
+Preferences are stored under `%LOCALAPPDATA%/SDNES-Libretro`. When the loaded
+core exposes battery RAM, the runner saves it to a file keyed by the full
+image SHA-256 before switching ROMs or closing. It replaces the save only
+after flushing the new contents. A size mismatch is reported before play.
+The NROM core exposes system RAM only. End-to-end battery persistence
+requires a qualified battery cartridge.
+
+## Windows x64 playback evidence
+
+A temporary package outside the source tree ran local Super Mario Bros.
+with the Release DLL and SDL3 3.4.20. The 30.015-second run submitted 1,806
+video frames, drew on 1,782 viewport paint calls, and supplied 1,442,425
+stereo sample frames. The average submission rate was 60.14 fps against
+60.10 fps nominal. The first core frame arrived 289 ms after managed entry.
+Core calls and their synchronous callbacks used 16.05 seconds of elapsed
+time. Total process CPU time was 21.08 seconds.
+
+The queued input peaked at 4,018 stereo sample frames, about 83.7 ms.
+The run recorded zero empty-queue observations, overflow resets, and
+timer catch-up limit hits. This measures app submissions, paint calls,
+and sampled software queue occupancy. Actual monitor presentation and
+audible device output were outside the measurement.
+
+The Windows session showed the game viewport, pause title change,
+fullscreen and restoration, the ROM picker, and the corrected controller
+dialog. Keyboard remapping from X to K was confirmed in the dialog.
+The available host reported zero connected physical gamepads.
+`tests/RunnerMedia` exercised the same SDL gamepad source with two virtual
+devices, including remapping, independent disconnect and hotplug. The
+interactive session ended when Windows Computer Use was stopped during
+follow-up input and file-picker checks.
+
+For a repeatable local playback report, set `SDNES_PLAYBACK_REPORT` to an
+output JSON path and `SDNES_PLAYBACK_SECONDS` to an optional observation
+duration. Run the packaged EXE with a ROM path. `SDNES_RUNNER_DATA` selects
+a separate local directory for preferences and any saves during testing.
+
+## Warmed board throughput
+
+The Windows x64 Release comparison uses the identical authored ROM and
+accelerated board loop in each language. Each of three fresh processes
+warms up for 768 million master transitions and measures 384 million at
+PPU offset 0. Native uses Clang 23.1.6 `-O3` and ThinLTO. Turbo uses the
+original `0a62dc87aa66dfcc60c7c75bb94f8fa09aae21e9` Release build.
+The console rate is 42.95 million transitions/s.
+
+| Workload | C median (range), Mtransitions/s | Turbo median (range), Mtransitions/s | C / Turbo thread CPU, median |
+| --- | ---: | ---: | ---: |
+| Rendering and pulse audio | 95.91 (93.24–95.95) | 86.46 (85.98–88.25) | 3.97 s / 4.44 s |
+| Same with controller polling | 89.89 (87.31–91.41) | 81.28 (79.81–83.45) | 4.25 s / 4.72 s |
+
+The C medians correspond to 223% and 209% of nominal board speed. These
+figures measure simulated time advanced by the headless board. The WinForms
+playback measurements above include frame conversion and host delivery.
+
+```powershell
+cmake -S . -B out/release -DSDNES_BUILD_BENCHMARKS=ON
+cmake --build out/release --target core_benchmark
+./benchmarks/Compare-CoreThroughput.ps1 -Native out/release/core_benchmark.exe
+```
