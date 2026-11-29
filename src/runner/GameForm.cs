@@ -17,10 +17,10 @@ internal sealed class GameForm : Form
     private readonly Storage storage;
     private readonly Preferences preferences;
     private readonly CoreSession core;
+    private readonly CartridgeSession cartridges;
     private readonly Gamepads? gamepads;
     private readonly PlaybackReport? report;
     private AudioOutput? audio;
-    private string? batteryFile;
     private string? romName;
     private bool paused;
     private bool active;
@@ -62,6 +62,7 @@ internal sealed class GameForm : Form
         UpdateTitleAndCommands();
 
         core = new CoreSession(viewport.CopyFrame, SubmitAudio);
+        cartridges = new CartridgeSession(core, storage);
         var mediaErrors = new List<string>();
         try { gamepads = new Gamepads(); }
         catch (InvalidOperationException error) { mediaErrors.Add($"Gamepads: {error.Message}"); }
@@ -164,21 +165,13 @@ internal sealed class GameForm : Form
         try
         {
             byte[] rom = Storage.ReadRom(path);
-            SaveBattery();
-            ClearKeyboard();
-            core.Unload();
-            batteryFile = romName = null;
-            viewport.ClearFrame();
-            ClearAudio();
-            core.Load(rom);
-            string save = storage.BatteryPath(rom);
-            try { Storage.ReadBattery(save, core.BatteryRam()); }
-            catch
+            cartridges.Load(rom, () =>
             {
-                core.Unload();
-                throw;
-            }
-            batteryFile = save;
+                ClearKeyboard();
+                romName = null;
+                viewport.ClearFrame();
+                ClearAudio();
+            });
             romName = Path.GetFileNameWithoutExtension(path);
             paused = false;
             due = Stopwatch.GetTimestamp();
@@ -189,12 +182,6 @@ internal sealed class GameForm : Form
         }
         UpdateTitleAndCommands();
         viewport.Focus();
-    }
-
-    private void SaveBattery()
-    {
-        if (batteryFile is not null && core.Loaded)
-            Storage.WriteBattery(batteryFile, core.BatteryRam());
     }
 
     private void TogglePause()
@@ -397,7 +384,7 @@ internal sealed class GameForm : Form
     protected override void OnFormClosing(FormClosingEventArgs args)
     {
         timer.Stop();
-        try { SaveBattery(); }
+        try { cartridges.Save(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             args.Cancel = MessageBox.Show(this, $"{error.Message}{Environment.NewLine}Close without saving battery RAM?",

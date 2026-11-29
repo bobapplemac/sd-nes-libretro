@@ -11,6 +11,8 @@ enum {
 
 struct SdnesCartridge {
     size_t prg_size;
+    size_t chr_size;
+    SdnesCartridgeBoard board;
     bool vertical_mirroring;
     uint8_t rom[];
 };
@@ -21,8 +23,7 @@ static SdnesCartridgeResult validate_nes20(const uint8_t *header)
         (header[14] & 0xfcu) != 0 || (header[15] & 0x80u) != 0)
         return SDNES_CARTRIDGE_INVALID;
 
-    if (header[10] != 0 || header[11] != 0 ||
-        (header[12] != 0 && header[12] != 2) ||
+    if ((header[12] != 0 && header[12] != 2) ||
         header[14] != 0 || header[15] > 1)
         return SDNES_CARTRIDGE_UNSUPPORTED;
 
@@ -76,9 +77,14 @@ SdnesCartridgeResult sdnes_cartridge_load(const void *image, size_t size,
     const uint8_t *header = image;
     unsigned int format = header[7] & 0x0cu;
     bool nes20 = format == 0x08u;
-    if ((!nes20 && format != 0) ||
-        (header[6] & 0xfeu) != 0 || (header[7] & 0xf3u) != 0 ||
-        (nes20 && header[8] != 0))
+    unsigned int mapper = (header[6] >> 4) | (header[7] & 0xf0u);
+    if (nes20)
+        mapper |= (header[8] & 0x0fu) << 8;
+    if ((!nes20 && format != 0) || (header[6] & 0x0cu) != 0 ||
+        (header[7] & 3u) != 0 || (mapper != 0 && (mapper != 1 || !nes20)))
+        return SDNES_CARTRIDGE_UNSUPPORTED;
+    if (mapper == 0 && ((header[6] & 2u) != 0 ||
+        (nes20 && (header[8] != 0 || header[10] != 0 || header[11] != 0))))
         return SDNES_CARTRIDGE_UNSUPPORTED;
 
     SdnesCartridgeResult result = nes20 ? validate_nes20(header) : validate_ines(header);
@@ -90,9 +96,27 @@ SdnesCartridgeResult sdnes_cartridge_load(const void *image, size_t size,
     if (!read_rom_size(header[4], nes20 ? header[9] & 0x0fu : 0u, PRG_BANK_SIZE, &prg_size) ||
         !read_rom_size(header[5], nes20 ? (unsigned int)header[9] >> 4 : 0u, CHR_ROM_SIZE, &chr_size))
         return SDNES_CARTRIDGE_INVALID;
-    if ((prg_size != PRG_BANK_SIZE && prg_size != 2u * PRG_BANK_SIZE) ||
-        chr_size != CHR_ROM_SIZE)
-        return SDNES_CARTRIDGE_UNSUPPORTED;
+    SdnesCartridgeBoard board = SDNES_NROM;
+    if (mapper == 0) {
+        if ((prg_size != PRG_BANK_SIZE && prg_size != 2u * PRG_BANK_SIZE) ||
+            chr_size != CHR_ROM_SIZE)
+            return SDNES_CARTRIDGE_UNSUPPORTED;
+    } else {
+        unsigned int submapper = header[8] >> 4;
+        bool battery = (header[6] & 2u) != 0;
+        bool banked = submapper == 0 && (prg_size == 131072u || prg_size == 262144u) &&
+                      chr_size >= 8192u && chr_size <= 131072u && (chr_size & (chr_size - 1u)) == 0;
+        if (header[11] != 0)
+            return SDNES_CARTRIDGE_UNSUPPORTED;
+        if (submapper == 5 && prg_size == 32768u && chr_size == 16384u && !battery && header[10] == 0)
+            board = SDNES_MMC1_SEROM;
+        else if (banked && !battery && header[10] == 0)
+            board = SDNES_MMC1_SLROM;
+        else if (banked && battery && header[10] == 0x70u)
+            board = SDNES_MMC1_SKROM;
+        else
+            return SDNES_CARTRIDGE_UNSUPPORTED;
+    }
     if (size != HEADER_SIZE + prg_size + chr_size)
         return SDNES_CARTRIDGE_INVALID;
 
@@ -100,6 +124,8 @@ SdnesCartridgeResult sdnes_cartridge_load(const void *image, size_t size,
     if (loaded == NULL)
         return SDNES_CARTRIDGE_NO_MEMORY;
     loaded->prg_size = prg_size;
+    loaded->chr_size = chr_size;
+    loaded->board = board;
     loaded->vertical_mirroring = (header[6] & 1u) != 0;
     memcpy(loaded->rom, header + HEADER_SIZE, prg_size + chr_size);
     *cartridge = loaded;
@@ -109,6 +135,31 @@ SdnesCartridgeResult sdnes_cartridge_load(const void *image, size_t size,
 void sdnes_cartridge_free(SdnesCartridge *cartridge)
 {
     free(cartridge);
+}
+
+SdnesCartridgeBoard sdnes_cartridge_board(const SdnesCartridge *cartridge)
+{
+    return cartridge->board;
+}
+
+size_t sdnes_cartridge_prg_size(const SdnesCartridge *cartridge)
+{
+    return cartridge->prg_size;
+}
+
+size_t sdnes_cartridge_chr_size(const SdnesCartridge *cartridge)
+{
+    return cartridge->chr_size;
+}
+
+uint8_t sdnes_cartridge_prg_byte(const SdnesCartridge *cartridge, size_t offset)
+{
+    return cartridge->rom[offset];
+}
+
+uint8_t sdnes_cartridge_chr_byte(const SdnesCartridge *cartridge, size_t offset)
+{
+    return cartridge->rom[cartridge->prg_size + offset];
 }
 
 uint8_t sdnes_cartridge_read_prg(const SdnesCartridge *cartridge, uint16_t address)

@@ -10,12 +10,24 @@ bool sdnes_board_power(SdnesBoard *board, const SdnesCartridge *cartridge,
     };
     if (!sdnes_ppu_power(&board->ppu, startup_offset))
         return false;
+    if (cartridge != NULL) {
+        board->cartridge_board = sdnes_cartridge_board(cartridge);
+        if (board->cartridge_board != SDNES_NROM)
+            sdnes_mmc1_power(&board->mmc1);
+    }
     sdnes_rp2a03_power(&board->cpu, starts_on_get);
     sdnes_bus_power(&board->cpu_data, true, 0);
     sdnes_bus_power(&board->ppu_ad, false, 0);
     sdnes_controller_power(&board->controllers[0]);
     sdnes_controller_power(&board->controllers[1]);
     return true;
+}
+
+uint8_t *sdnes_board_save_ram(SdnesBoard *board, size_t *size)
+{
+    bool battery = board->cartridge_board == SDNES_MMC1_SKROM;
+    *size = battery ? sizeof board->mmc1.ram : 0;
+    return battery ? board->mmc1.ram : NULL;
 }
 
 unsigned int sdnes_board_next_action(const SdnesBoard *board)
@@ -54,7 +66,7 @@ static void settle_controllers(SdnesBoard *board, bool parallel_load)
 static void resolve_cpu_data(SdnesBoard *board)
 {
     bool prg_selected = board->cartridge != NULL && board->cpu_selection == SDNES_CPU_MEMORY_PRG;
-    bool nrom_write = prg_selected && !board->cpu.external_read;
+    bool nrom_write = prg_selected && !board->cpu.external_read && board->cartridge_board == SDNES_NROM;
     bool oam_wram = board->cpu_selection == SDNES_CPU_MEMORY_WRAM && board->cpu.bus_owner == RP2A03_OAM_READ;
     bool controller_overlap = sdnes_rp2a03_controller_overlap(&board->cpu) && (prg_selected || oam_wram);
     uint8_t low_dominant = nrom_write ? UINT8_MAX : controller_overlap ? SDNES_CONTROLLER_DRIVE_MASK : 0;
@@ -80,7 +92,8 @@ static bool settle_cpu_memory(SdnesBoard *board, bool controller_load, bool *res
     bool read = board->cpu.external_read;
     bool released = board->reset.released;
     SdnesBusSample previous = board->cpu_data.sample;
-    board->cpu_selection = select_cpu_memory(address, sdnes_rp2a03_m2_high(&board->cpu, released));
+    bool m2 = sdnes_rp2a03_m2_high(&board->cpu, released);
+    board->cpu_selection = select_cpu_memory(address, m2);
     bool wram_selected = board->cpu_selection == SDNES_CPU_MEMORY_WRAM;
     if (wram_selected && !read) {
         sdnes_ram_hold_write(&board->wram, address);
@@ -99,13 +112,25 @@ static bool settle_cpu_memory(SdnesBoard *board, bool controller_load, bool *res
     int external = port.data_drive;
     if (wram_selected && read)
         external = sdnes_ram_read(&board->wram, address);
-    else if (board->cpu_selection == SDNES_CPU_MEMORY_PRG && board->cartridge != NULL)
+    else if (board->cpu_selection == SDNES_CPU_MEMORY_PRG && board->cartridge != NULL &&
+             board->cartridge_board == SDNES_NROM)
         external = sdnes_cartridge_read_prg(board->cartridge, address);
+    if (board->cartridge_board != SDNES_NROM &&
+        !sdnes_mmc1_cpu(&board->mmc1, board->cartridge, address, m2, read,
+                       board->master_transition, previous, &external))
+        return fault(board, SDNES_FAULT_CARTRIDGE_WRITE, board->mmc1.write_address, previous);
     sdnes_bus_set_external(&board->cpu_data, external);
     settle_controllers(board, controller_load);
     resolve_cpu_data(board);
     sdnes_ppu_latch_control_write(&board->ppu, released, board->cpu_data.sample);
     return true;
+}
+
+static uint16_t nametable_address(const SdnesBoard *board)
+{
+    if (board->cartridge_board == SDNES_NROM)
+        return sdnes_cartridge_map_nametable(board->cartridge, board->ppu_address);
+    return sdnes_mmc1_nametable(&board->mmc1, board->ppu_address);
 }
 
 static bool settle_ppu_drive(SdnesBoard *board)
@@ -115,15 +140,17 @@ static bool settle_ppu_drive(SdnesBoard *board)
     bool ciram = cartridge != NULL && (board->ppu.upper_memory_address & 0x2000u) != 0;
     int data = SDNES_BUS_RELEASED;
     if (strobes.write && ciram) {
-        sdnes_ram_hold_write(&board->ciram, sdnes_cartridge_map_nametable(cartridge, board->ppu_address));
+        sdnes_ram_hold_write(&board->ciram, nametable_address(board));
     } else {
         if (!sdnes_ram_close_write(&board->ciram, board->ppu_ad.sample))
             return fault(board, SDNES_FAULT_CIRAM_WRITE, board->ciram.write_address, board->ppu_ad.sample);
         if (strobes.read && cartridge != NULL) {
             if (ciram)
-                data = sdnes_ram_read(&board->ciram, sdnes_cartridge_map_nametable(cartridge, board->ppu_address));
-            else
+                data = sdnes_ram_read(&board->ciram, nametable_address(board));
+            else if (board->cartridge_board == SDNES_NROM)
                 data = sdnes_cartridge_read_chr(cartridge, board->ppu_address);
+            else
+                data = sdnes_mmc1_chr(&board->mmc1, cartridge, board->ppu_address);
         }
     }
     sdnes_bus_set_external(&board->ppu_ad, data);
@@ -184,6 +211,7 @@ static bool settle_reset(SdnesBoard *board)
         /* Any SRAM window left after natural cycle closure is cancelled. */
         board->wram.write_open = false;
         board->ciram.write_open = false;
+        board->mmc1.write_open = false;
     }
     sdnes_rp2a03_apply_reset(&board->cpu, released);
     sdnes_ppu_apply_reset(&board->ppu, released);

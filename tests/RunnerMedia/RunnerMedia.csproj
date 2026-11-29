@@ -7,9 +7,13 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/runner/Sdl.cs" Link="Sdl.cs" />
     <Compile Include="../../src/runner/Gamepads.cs" Link="Gamepads.cs" />
+    <Compile Include="../../src/runner/CoreSession.cs" Link="CoreSession.cs" />
+    <Compile Include="../../src/runner/Storage.cs" Link="Storage.cs" />
+    <Compile Include="../../src/runner/CartridgeSession.cs" Link="CartridgeSession.cs" />
   </ItemGroup>
 </Project>

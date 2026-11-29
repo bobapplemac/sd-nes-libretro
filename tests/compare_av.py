@@ -34,7 +34,7 @@ def canonical_wave_bytes(pcm):
     return output.getvalue()
 
 
-def replay(executable, workdir, reference_reports):
+def replay(executable, workdir, reference_reports, workload, batches):
     video = workdir / "events.bin"
     pcm = workdir / "audio.pcm"
     canonical, turbo = [report.read_text(encoding="utf-8-sig").lower().splitlines()
@@ -42,7 +42,10 @@ def replay(executable, workdir, reference_reports):
     if canonical != turbo or len(canonical) != 4:
         raise ValueError("Canonical and Turbo A/V reference digests must agree at four offsets")
     for offset, expected in zip((0, 2, 4, 6), canonical):
-        subprocess.run([executable, "av", str(offset), video, pcm], check=True)
+        command = [executable, "av", str(offset), video, pcm]
+        if workload:
+            command.extend((workload, str(batches)))
+        subprocess.run(command, check=True)
         video_digest = digest(video.read_bytes())
         wave_digest = digest(canonical_wave_bytes(pcm.read_bytes()))
         observed = f"{offset} video={video_digest} wav={wave_digest}"
@@ -75,14 +78,19 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("--canonical", required=True, type=Path)
     parser.add_argument("--turbo", required=True, type=Path)
-    parser.add_argument("--reference-roms", required=True, type=Path)
-    parser.add_argument("--prepared-roms", required=True, type=Path)
+    parser.add_argument("--reference-roms", type=Path)
+    parser.add_argument("--prepared-roms", type=Path)
+    parser.add_argument("--workload", type=Path)
+    parser.add_argument("--batches", type=int, default=670)
     args = parser.parse_args()
+    if not args.workload and not (args.reference_roms and args.prepared_roms):
+        parser.error("provide both NROM directories or a single --workload")
     executable = str(args.executable.resolve(strict=True))
     with tempfile.TemporaryDirectory(prefix="sdnes-av-") as scratch:
         workdir = Path(scratch)
-        replay(executable, workdir, (args.canonical, args.turbo))
-        commercial(executable, workdir, args.reference_roms, args.prepared_roms)
+        replay(executable, workdir, (args.canonical, args.turbo), args.workload, args.batches)
+        if args.reference_roms and args.prepared_roms:
+            commercial(executable, workdir, args.reference_roms, args.prepared_roms)
 
 
 if __name__ == "__main__":

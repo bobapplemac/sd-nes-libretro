@@ -1,13 +1,30 @@
 [CmdletBinding()]
-param([switch]$VerifyFaultDetection, [switch]$AudioVideo)
+param(
+    [switch]$VerifyFaultDetection,
+    [switch]$AudioVideo,
+    [ValidatePattern('^[0-9a-f]{40}$')]
+    [string]$Canonical = 'cc27e0fec5a5e0d4b9e9314719190b3c05817fc8',
+    [ValidatePattern('^[0-9a-f]{40}$')]
+    [string]$Turbo = '0a62dc87aa66dfcc60c7c75bb94f8fa09aae21e9',
+    [string]$MapperWorkload,
+    [ValidateRange(1, 100000)][int]$Batches = 670
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path $PSScriptRoot
 $gitRoot = Split-Path $root
 $output = Join-Path $root 'out/reference-replay'
-$canonical = 'cc27e0fec5a5e0d4b9e9314719190b3c05817fc8'
-$turbo = '0a62dc87aa66dfcc60c7c75bb94f8fa09aae21e9'
+if ($MapperWorkload) {
+    if (!$PSBoundParameters.ContainsKey('Canonical') -or !$PSBoundParameters.ContainsKey('Turbo')) {
+        throw 'Supply exact canonical and Turbo revisions with mapper support.'
+    }
+    $MapperWorkload = (Resolve-Path -LiteralPath $MapperWorkload).Path
+    $output = Join-Path $root "out/mapper-replay/$Canonical-$Turbo"
+}
+elseif ($PSBoundParameters.ContainsKey('Canonical') -or $PSBoundParameters.ContainsKey('Turbo')) {
+    throw 'Explicit revisions require a mapper workload so the historical reports stay separate.'
+}
 
 function Export-Reference([string]$Name, [string]$Commit, [string[]]$Paths,
                           [string]$OutputName = $Commit) {
@@ -52,8 +69,14 @@ try {
     $turboProbe = Join-Path $turboBuild 'bin/Differential/release/SDNES.Core.Tests.dll'
     # The inherited probe uses exit code 2 as a recorded simulation fault.
     $PSNativeCommandUseErrorActionPreference = $false
-    & $compare -Reference $canonicalProbe -Candidate $turboProbe `
-        -Workloads @('render', 'transfers', 'rendering-read')
+    if ($MapperWorkload) {
+        & $compare -Reference $canonicalProbe -Candidate $turboProbe `
+            -Workloads $MapperWorkload -Edges ($Batches * 12001)
+    }
+    else {
+        & $compare -Reference $canonicalProbe -Candidate $turboProbe `
+            -Workloads @('render', 'transfers', 'rendering-read')
+    }
 
     if ($VerifyFaultDetection) {
         $PSNativeCommandUseErrorActionPreference = $true
@@ -85,6 +108,19 @@ try {
     if ($AudioVideo) {
         $PSNativeCommandUseErrorActionPreference = $true
         $replayProject = Join-Path $turboSource 'docs/Performance/ObservationReplay/ObservationReplay.csproj'
+        if ($MapperWorkload) {
+            # Both references use the same observer protocol with their own core and presentation.
+            # Adapt only the fixture selection and batch count in the exported observer.
+            $observer = Join-Path (Split-Path $replayProject) 'Program.cs'
+            $source = Get-Content -LiteralPath $observer -Raw
+            if (!$source.Contains('BenchmarkFixture.Cartridge()') -or !$source.Contains('batch <= 260')) {
+                throw 'The pinned observer no longer has the expected fixture and duration.'
+            }
+            $source.Replace('BenchmarkFixture.Cartridge()',
+                'SDNES.Cartridges.CartridgeImageLoader.LoadSupported(File.ReadAllBytes(args[0]))').
+                Replace('batch <= 260', 'batch <= int.Parse(args[1])') |
+                Set-Content -LiteralPath $observer -Encoding utf8
+        }
         foreach ($reference in @('canonical', 'turbo')) {
             $sourceRoot = if ($reference -eq 'canonical') { $canonicalSource } else { $turboSource }
             $build = Join-Path $output "$reference-av"
@@ -92,7 +128,8 @@ try {
                 "-p:SourceRoot=$sourceRoot"
             dotnet build $replayProject -c Release --no-restore --artifacts-path $build `
                 "-p:SourceRoot=$sourceRoot"
-            $report = @(dotnet (Join-Path $build 'bin/ObservationReplay/release/ObservationReplay.dll'))
+            $observerArgs = if ($MapperWorkload) { @($MapperWorkload, "$Batches") } else { @() }
+            $report = @(dotnet (Join-Path $build 'bin/ObservationReplay/release/ObservationReplay.dll') @observerArgs)
             $report | Set-Content -LiteralPath (Join-Path $output "$reference-av.txt") -Encoding utf8
             $report
         }

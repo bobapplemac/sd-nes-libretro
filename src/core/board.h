@@ -3,6 +3,7 @@
 
 #include "cartridge.h"
 #include "controller.h"
+#include "mmc1.h"
 #include "ppu.h"
 #include "ram.h"
 #include "reset.h"
@@ -23,7 +24,8 @@ typedef enum {
     SDNES_FAULT_PPU_MEMORY_READ,
     SDNES_FAULT_PPU_ADDRESS,
     SDNES_FAULT_WRAM_WRITE,
-    SDNES_FAULT_CIRAM_WRITE
+    SDNES_FAULT_CIRAM_WRITE,
+    SDNES_FAULT_CARTRIDGE_WRITE
 } SdnesBoardFaultKind;
 
 typedef struct {
@@ -44,6 +46,8 @@ typedef struct {
     SdnesController controllers[2];
     bool controller_connected[2];
     const SdnesCartridge *cartridge;
+    SdnesCartridgeBoard cartridge_board;
+    SdnesMmc1 mmc1;
 
     SdnesCpuMemorySelection cpu_selection;
     uint16_t ppu_address;
@@ -55,6 +59,8 @@ typedef struct {
 /* The caller retains and owns the cartridge throughout board use. */
 bool sdnes_board_power(SdnesBoard *board, const SdnesCartridge *cartridge,
                        unsigned int startup_offset, bool starts_on_get);
+/* The returned RAM belongs to the powered board and survives warm reset. */
+uint8_t *sdnes_board_save_ram(SdnesBoard *board, size_t *size);
 unsigned int sdnes_board_next_action(const SdnesBoard *board);
 /* Steps at most to the next action. Returns false on invalid steps or a fault. */
 bool sdnes_board_advance(SdnesBoard *board, unsigned int transitions);

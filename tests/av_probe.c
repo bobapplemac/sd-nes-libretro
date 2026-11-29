@@ -49,14 +49,14 @@ static bool advance(SdnesBoard *board, unsigned int step)
     return false;
 }
 
-static bool replay_av(SdnesBoard *board, FILE *video, FILE *audio)
+static bool replay_av(SdnesBoard *board, FILE *video, FILE *audio, unsigned int batches)
 {
-    enum { PRESS_EDGE = 123, RESET_EDGE = 2601233, BATCH_SIZE = 12001, BATCHES = 260 };
+    enum { PRESS_EDGE = 123, RESET_EDGE = 2601233, BATCH_SIZE = 12001 };
     SdnesAudio resampler;
     SdnesAudioLevels levels = sdnes_apu_levels(&board->cpu.apu);
     sdnes_audio_power(&resampler, levels);
     uint64_t frame = 0;
-    for (unsigned int batch = 1; batch <= BATCHES; ++batch) {
+    for (unsigned int batch = 1; batch <= batches; ++batch) {
         uint64_t end = batch * BATCH_SIZE;
         while (board->master_transition < end) {
             uint64_t edge = board->master_transition;
@@ -132,22 +132,31 @@ static bool replay_commercial(SdnesBoard *board, FILE *output)
 
 int main(int argc, char **argv)
 {
-    bool av = argc == 5 && strcmp(argv[1], "av") == 0;
+    bool av = (argc == 5 || argc == 7) && strcmp(argv[1], "av") == 0;
     bool commercial = argc == 4 && strcmp(argv[1], "commercial") == 0;
     if (!av && !commercial) {
-        fputs("Usage: av_probe av <offset> <video-file> <pcm-file>\n"
+        fputs("Usage: av_probe av <offset> <video-file> <pcm-file> [<rom-path> <batches>]\n"
               "       av_probe commercial <rom-path> <argb-file>\n", stderr);
         return EXIT_FAILURE;
     }
     unsigned int offset = 0;
+    unsigned int batches = 260;
     if (av) {
         if (strlen(argv[2]) != 1 || strchr("0246", argv[2][0]) == NULL)
             return EXIT_FAILURE;
         offset = (unsigned int)(argv[2][0] - '0');
     }
+    if (argc == 7) {
+        char *end;
+        unsigned long count = strtoul(argv[6], &end, 10);
+        if (*end != '\0' || count == 0 || count > 100000)
+            return EXIT_FAILURE;
+        batches = (unsigned int)count;
+    }
 
     SdnesCartridge *cartridge;
-    if (sdnes_fixture_load(av ? "render" : argv[2], &cartridge) != SDNES_CARTRIDGE_OK)
+    const char *workload = av ? (argc == 7 ? argv[5] : "render") : argv[2];
+    if (sdnes_fixture_load(workload, &cartridge) != SDNES_CARTRIDGE_OK)
         return EXIT_FAILURE;
 
     FILE *video = fopen(argv[3], "wb");
@@ -155,7 +164,7 @@ int main(int argc, char **argv)
     SdnesBoard board;
     bool passed = video != NULL && (!av || audio != NULL) &&
         sdnes_board_power(&board, cartridge, offset, true) &&
-        (av ? replay_av(&board, video, audio) : replay_commercial(&board, video));
+        (av ? replay_av(&board, video, audio, batches) : replay_commercial(&board, video));
     if (video != NULL && fclose(video) != 0)
         passed = false;
     if (audio != NULL && fclose(audio) != 0)

@@ -1,6 +1,7 @@
 #include "nrom_fixture.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { HEADER_SIZE = 16, PRG_BANK_SIZE = 16384, CHR_SIZE = 8192 };
@@ -73,9 +74,9 @@ static void make_nrom(uint8_t *image, const char *workload)
 SdnesCartridgeResult sdnes_fixture_load(const char *workload, SdnesCartridge **cartridge)
 {
     static const size_t nrom128_size = HEADER_SIZE + PRG_BANK_SIZE + CHR_SIZE;
-    uint8_t image[HEADER_SIZE + 2 * PRG_BANK_SIZE + CHR_SIZE + 1] = {0};
     if (strcmp(workload, "render") == 0 || strcmp(workload, "transfers") == 0 ||
         strcmp(workload, "rendering-read") == 0 || strcmp(workload, "poll-controller") == 0) {
+        uint8_t image[HEADER_SIZE + PRG_BANK_SIZE + CHR_SIZE] = {0};
         make_nrom(image, workload);
         return sdnes_cartridge_load(image, nrom128_size, cartridge);
     }
@@ -84,9 +85,17 @@ SdnesCartridgeResult sdnes_fixture_load(const char *workload, SdnesCartridge **c
     FILE *file = fopen(workload, "rb");
     if (file == NULL)
         return SDNES_CARTRIDGE_INVALID;
-    size_t size = fread(image, 1, sizeof image, file);
+    const size_t limit = 8 * 1024 * 1024;
+    uint8_t *image = malloc(limit + 1u);
+    if (image == NULL) {
+        fclose(file);
+        return SDNES_CARTRIDGE_NO_MEMORY;
+    }
+    size_t size = fread(image, 1, limit + 1u, file);
     bool failed = ferror(file) != 0;
-    if (fclose(file) != 0 || failed)
-        return SDNES_CARTRIDGE_INVALID;
-    return sdnes_cartridge_load(image, size, cartridge);
+    SdnesCartridgeResult result = SDNES_CARTRIDGE_INVALID;
+    if (fclose(file) == 0 && !failed && size <= limit)
+        result = sdnes_cartridge_load(image, size, cartridge);
+    free(image);
+    return result;
 }

@@ -26,6 +26,59 @@ replacement.Press(GamepadButton.East);
 WaitFor(() => gamepads.Read(0, standard) == 2 && gamepads.Read(1, standard) == 0x80,
     "Hotplugged gamepad did not fill the first port.");
 Console.WriteLine("SDL3 virtual gamepads passed both ports, remapping, disconnect, and hotplug.");
+if (args.Length == 1)
+    CheckBattery(args[0]);
+
+static void CheckBattery(string directory)
+{
+    Directory.CreateDirectory(directory);
+    var storage = new Storage(directory);
+    byte[] firstRom = Mmc1Image(1);
+    byte[] secondRom = Mmc1Image(2);
+    File.WriteAllBytes(Path.Combine(directory, "battery.nes"), firstRom);
+
+    using (var core = new CoreSession((_, _, _, _) => { }, (_, _) => { }))
+    {
+        var cartridge = new CartridgeSession(core, storage);
+        cartridge.Load(firstRom, () => { });
+        core.Run(0, 0);
+        cartridge.Load(secondRom, () => { });
+        core.Run(0, 0);
+        cartridge.Load(firstRom, () => { });
+        Require(core.BatteryRam()[0] == 1, "Returning to the first game didn't restore its saved byte.");
+        core.Run(0, 0);
+        cartridge.Save();
+    }
+    using (var core = new CoreSession((_, _, _, _) => { }, (_, _) => { }))
+    {
+        var cartridge = new CartridgeSession(core, storage);
+        cartridge.Load(firstRom, () => { });
+        Require(core.BatteryRam()[0] == 2, "A new session didn't restore the saved byte.");
+        cartridge.Load(secondRom, () => { });
+        Require(core.BatteryRam()[0] == 1, "The second game didn't retain its separate save.");
+    }
+    Console.WriteLine("Runner save RAM passed two game changes and a new Libretro session.");
+
+    static void Require(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+
+    static byte[] Mmc1Image(byte identity)
+    {
+        const int header = 16;
+        const int prg = 128 * 1024;
+        byte[] rom = new byte[header + prg + 8192];
+        byte[] fields = [0x4e, 0x45, 0x53, 0x1a, 8, 1, 0x12, 8, 0, 0, 0x70];
+        fields.CopyTo(rom, 0);
+        byte[] program = [0x78, 0xee, 0x00, 0x60, 0x4c, 0x04, 0xc0]; // SEI, INC $6000, JMP $C004.
+        program.CopyTo(rom, header + prg - 16384);
+        rom[header + prg - 3] = 0xc0;
+        rom[^1] = identity;
+        return rom;
+    }
+}
 
 void WaitFor(Func<bool> check, string error)
 {

@@ -31,6 +31,7 @@ add_library(sdnes_core STATIC
     src/core/cpu_alu.c
     src/core/cpu_opcode.c
     src/core/dmc.c
+    src/core/mmc1.c
     src/core/ppu.c
     src/core/ppu_background.c
     src/core/ppu_port.c

@@ -307,10 +307,22 @@ bool retro_load_game_special(unsigned int type, const struct retro_game_info *in
 
 void *retro_get_memory_data(unsigned int id)
 {
-    return game != NULL && id == RETRO_MEMORY_SYSTEM_RAM ? game->board.wram.bytes : NULL;
+    if (game == NULL)
+        return NULL;
+    if (id == RETRO_MEMORY_SYSTEM_RAM)
+        return game->board.wram.bytes;
+    size_t size;
+    return id == RETRO_MEMORY_SAVE_RAM ? sdnes_board_save_ram(&game->board, &size) : NULL;
 }
 
 size_t retro_get_memory_size(unsigned int id)
 {
-    return game != NULL && id == RETRO_MEMORY_SYSTEM_RAM ? SDNES_RAM_CAPACITY : 0;
+    if (game == NULL)
+        return 0;
+    if (id == RETRO_MEMORY_SYSTEM_RAM)
+        return SDNES_RAM_CAPACITY;
+    size_t size = 0;
+    if (id == RETRO_MEMORY_SAVE_RAM)
+        sdnes_board_save_ram(&game->board, &size);
+    return size;
 }

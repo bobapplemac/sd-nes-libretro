@@ -284,6 +284,61 @@ static uint64_t run_format(const Api *api, enum retro_pixel_format format, bool 
     return pcm_fingerprint;
 }
 
+static void check_mmc1_save(const Api *api, bool battery)
+{
+    enum { HEADER = 16, PRG = 131072, CHR = 8192, RAM = 8192 };
+    static const uint8_t program[] = {
+        0x78,                         /* SEI */
+        0xad, 0x00, 0x60, 0x85, 0x00, /* Copy the restored RAM byte to WRAM. */
+        0xa9, 0xa7, 0x8d, 0xff, 0x7f, /* Write the last SRAM byte. */
+        0xee, 0x00, 0xe0,             /* RMW writes bit 0 then 1. Only bit 0 counts. */
+        0xa9, 1, 0x8d, 0x00, 0xe0,    /* With three zero writes, select PRG bank 2. */
+        0xa9, 0, 0x8d, 0x00, 0xe0, 0x8d, 0x00, 0xe0, 0x8d, 0x00, 0xe0,
+        0xad, 0x00, 0x80, 0x85, 0x01, /* Read the selected bank's marker. */
+        0x4c, 0x23, 0xc0
+    };
+    uint8_t *image = calloc(HEADER + PRG + CHR, 1);
+    check(image != NULL, "Allocate a banked MMC1 fixture");
+    memcpy(image, "NES\x1a", 4);
+    image[4] = 8;
+    image[5] = 1;
+    image[6] = battery ? 0x12 : 0x10;
+    image[7] = 8;
+    image[10] = battery ? 0x70 : 0;
+    memcpy(image + HEADER + PRG - 16384, program, sizeof program);
+    image[HEADER + 2 * 16384] = 0x42;
+    image[HEADER + PRG - 3] = 0xc0;
+    struct retro_game_info game_info = {.data = image, .size = HEADER + PRG + CHR};
+    accepted_format = RETRO_PIXEL_FORMAT_XRGB8888;
+    api->retro_set_audio_sample_batch(batch_audio);
+    check(api->retro_load_game(&game_info), "Load admitted banked MMC1 image");
+    uint8_t *ram = api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    check(api->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM) == (battery ? RAM : 0) &&
+          (ram != NULL) == battery, "Expose only the battery-backed board's save region");
+    if (ram != NULL)
+        ram[0] = 0x59;
+    run(api, true, true);
+    const uint8_t *wram = api->retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+    check(wram[1] == 0x42, "MMC1 RMW inhibit and PRG switching work through real CPU bus cycles");
+    if (ram != NULL) {
+        check(wram[0] == 0x59 && ram[RAM - 1] == 0xa7, "The guest and host share the entire save region");
+        api->retro_reset();
+        run(api, true, true);
+        check(ram == api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) &&
+              ram[0] == 0x59 && ram[RAM - 1] == 0xa7, "Warm reset preserves the save buffer");
+    }
+    api->retro_unload_game();
+    check(api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) == NULL &&
+          api->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0, "Unload clears the save region");
+    if (battery) {
+        check(api->retro_load_game(&game_info), "Reload the battery board");
+        ram = api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+        check(ram != NULL && ram[0] == 0 && ram[RAM - 1] == 0, "Each load owns fresh save RAM");
+        api->retro_unload_game();
+    }
+    free(image);
+}
+
 int main(int argc, char **argv)
 {
     check(argc == 2, "Usage: libretro_host <shared-library>");
@@ -324,6 +379,8 @@ int main(int argc, char **argv)
           "Pixel negotiation does not change the deterministic PCM stream");
     check(run_format(&api, RETRO_PIXEL_FORMAT_0RGB1555, false) == expected,
           "Fallback pixel and audio callback formats preserve the PCM stream");
+    check_mmc1_save(&api, true);
+    check_mmc1_save(&api, false);
     api.retro_deinit();
     api.retro_deinit();
     close_library(module);

@@ -1,4 +1,5 @@
 #include "cartridge.h"
+#include "mmc1.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,6 +59,69 @@ static void check_mapping(unsigned int banks, bool vertical, bool nes20)
     sdnes_cartridge_free(cartridge);
 }
 
+static void serial_register(SdnesMmc1 *mapper, const SdnesCartridge *cartridge,
+                            uint16_t address, uint8_t value, uint64_t *edge)
+{
+    for (unsigned int bit = 0; bit < 5; ++bit) {
+        int drive = SDNES_BUS_RELEASED;
+        SdnesBusSample bus = {.known = UINT8_MAX, .value = (uint8_t)((value >> bit) & 1u)};
+        *edge += 48;
+        check(sdnes_mmc1_cpu(mapper, cartridge, address, true, false, *edge, bus, &drive) &&
+              drive == SDNES_BUS_RELEASED, "Mapper register write has no ROM contention");
+        check(sdnes_mmc1_cpu(mapper, cartridge, address, false, false, *edge + 12u, bus, &drive),
+              "Mapper register write closes on M2");
+    }
+}
+
+static void check_mmc1(void)
+{
+    enum { SEROM_PRG = 32768, SEROM_CHR = 16384, SIZE = HEADER + SEROM_PRG + SEROM_CHR };
+    uint8_t *image = calloc(SIZE, 1);
+    check(image != NULL, "Allocate an MMC1 test image");
+    memcpy(image, "NES\x1a", 4);
+    image[4] = 2;
+    image[5] = 2;
+    image[6] = 0x10;
+    check_error(image, SIZE, SDNES_CARTRIDGE_UNSUPPORTED);
+    image[7] = 8;
+    check_error(image, SIZE, SDNES_CARTRIDGE_UNSUPPORTED);
+    image[8] = 0x50;
+    check_error(image, SIZE - 1, SDNES_CARTRIDGE_INVALID);
+    for (unsigned int bank = 0; bank < 4; ++bank)
+        image[HEADER + SEROM_PRG + 4096u * bank] = (uint8_t)bank;
+    image[HEADER + 16384] = 0xa4;
+    SdnesCartridge *cartridge = NULL;
+    check(sdnes_cartridge_load(image, SIZE, &cartridge) == SDNES_CARTRIDGE_OK,
+          "Load the explicit fixed PRG board");
+    free(image);
+
+    SdnesMmc1 mapper;
+    sdnes_mmc1_power(&mapper);
+    uint64_t edge = 0;
+    serial_register(&mapper, cartridge, 0x8000, 0x12, &edge);
+    serial_register(&mapper, cartridge, 0xa000, 3, &edge);
+    serial_register(&mapper, cartridge, 0xc000, 2, &edge);
+    serial_register(&mapper, cartridge, 0xe000, 7, &edge);
+    int drive = SDNES_BUS_RELEASED;
+    check(sdnes_mmc1_cpu(&mapper, cartridge, 0xc000, true, true, edge + 48u,
+                        (SdnesBusSample){0}, &drive) && drive == 0xa4,
+          "SEROM upper PRG stays fixed regardless of the registers");
+    check(sdnes_mmc1_chr(&mapper, cartridge, 0) == 3 &&
+          sdnes_mmc1_chr(&mapper, cartridge, 0x1000) == 2, "Independent 4 KiB CHR banks");
+    check(sdnes_mmc1_nametable(&mapper, 0x2400) == 0x400 &&
+          sdnes_mmc1_nametable(&mapper, 0x2800) == 0, "Vertical mirroring");
+    serial_register(&mapper, cartridge, 0x8000, 3, &edge);
+    check(sdnes_mmc1_chr(&mapper, cartridge, 0) == 2 &&
+          sdnes_mmc1_chr(&mapper, cartridge, 0x1000) == 3, "Aligned 8 KiB CHR bank");
+    check(sdnes_mmc1_nametable(&mapper, 0x2400) == 0 &&
+          sdnes_mmc1_nametable(&mapper, 0x2800) == 0x400, "Horizontal mirroring");
+    serial_register(&mapper, cartridge, 0x8000, 1, &edge);
+    check(sdnes_mmc1_nametable(&mapper, 0x2000) == 0x400, "Upper single screen");
+    serial_register(&mapper, cartridge, 0x8000, 0, &edge);
+    check(sdnes_mmc1_nametable(&mapper, 0x2c00) == 0, "Lower single screen");
+    sdnes_cartridge_free(cartridge);
+}
+
 int main(void)
 {
     for (unsigned int banks = 1; banks <= 2; ++banks) {
@@ -90,5 +154,6 @@ int main(void)
           "Load valid NES 2.0 exponent sizes");
     sdnes_cartridge_free(cartridge);
     sdnes_cartridge_free(NULL);
+    check_mmc1();
     return EXIT_SUCCESS;
 }
