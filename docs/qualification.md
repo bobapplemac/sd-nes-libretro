@@ -76,6 +76,11 @@ address retention and evaluation reset, the pre-render row handoff, and
 sprite patterns and countdowns interrupted by blanking. The handoff tests
 pin the reference model's outcomes under the documented OAM uncertainties.
 
+The production board scheduler also runs a CPU-written PPUCTRL change on
+both sides of the dot 257 horizontal copy and dot 325 pattern-bank latch.
+The PPU tests follow the first sprite dummy address across the scroll copy
+and the four background fetch phases through to visible palette selection.
+
 The mapper comparisons include both IRQ behaviors in independent fixtures,
 timed cartridge IRQ and A12 observations, and battery-backed storage
 through the actual shared library.

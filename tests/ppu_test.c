@@ -1,4 +1,4 @@
-#include "ppu.h"
+#include "board.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -742,6 +742,178 @@ static void check_copied_misaligned_candidate(uint8_t x, uint8_t expected_addres
           ppu.oam_address == expected_address, "The final copied byte qualifies whether the next address realigns");
 }
 
+static void check_control_scroll_boundary(bool before_copy)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 255, 0);
+    check(ppu.dot == 256, "The PPUCTRL write starts next to the horizontal copy");
+    if (before_copy)
+        write_register(&ppu, 0, 1);
+    advance_dots(&ppu, 1, 0);
+    unsigned int nametable = before_copy ? 0x0400u : 0u;
+    check(ppu.dot == 257 && (ppu.v & 0x0400u) == nametable, "Dot 257 copies the previously latched horizontal bit");
+    if (!before_copy)
+        write_register(&ppu, 0, 1);
+    check((ppu.t & 0x0400u) == 0x0400u && (ppu.v & 0x0400u) == nametable,
+          "A late PPUCTRL write changes t without changing the completed copy");
+    advance_dots(&ppu, 64, 0);
+    check(ppu.memory_strobes.latch_address && (ppu.current_access.address & 0x0400u) == nametable,
+          "The following nametable fetch uses the horizontal bit selected at dot 257");
+}
+
+static void check_sprite_dummy_before_scroll(void)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    /* The reference fixture spends two six-dot writes preparing its nametable. */
+    advance_dots(&ppu, 12, 0);
+    address(&ppu, 0x2005);
+    write_register(&ppu, 5, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 256u - ppu.dot, 0);
+    check((0x2000u | (ppu.v & 0x0fffu)) == 0x2403, "Before the horizontal copy the nametable address is $2403");
+    advance_dots(&ppu, 1, 0);
+    check(ppu.memory_strobes.latch_address && ppu.current_access.address == 0x2403 &&
+          (ppu.v & 0x1fu) == 0, "The first sprite dummy address precedes the horizontal copy");
+    advance_dots(&ppu, 1, 0);
+    check(ppu.memory_strobes.read && ppu.current_access.address == 0x2403,
+          "The dummy read uses the latched address");
+    advance_dots(&ppu, 1, 0xa5);
+    check(ppu.memory_strobes.latch_address && ppu.current_access.address == (0x2000u | (ppu.v & 0x0fffu)),
+          "The next dummy fetch uses the address after the horizontal copy");
+}
+
+static void advance_background_fixture(SdnesPpu *ppu, unsigned int dots)
+{
+    static const uint8_t chr[8192] = {[0x10] = 0x80, [0x28] = 0x80};
+    static const uint8_t nametable[2048] = {[0] = 1, [1] = 2, [0x3c0] = 1};
+    for (unsigned int i = 0; i < dots; ++i) {
+        uint16_t address_value = ppu->current_access.address;
+        uint8_t data = address_value < 0x2000 ? chr[address_value] : nametable[address_value & 0x07ffu];
+        advance_dot(ppu, data);
+    }
+}
+
+static void check_background_fetch_sequence(void)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    /* The fixture's nametable bytes are in the external driver from power-on. */
+    advance_dots(&ppu, 18, 0);
+    write_palette(&ppu, 0x3f00, 0x0d);
+    write_palette(&ppu, 0x3f05, 0x11);
+    write_palette(&ppu, 0x3f06, 0x22);
+    write_register(&ppu, 0, 0);
+    write_register(&ppu, 5, 0);
+    write_register(&ppu, 5, 0);
+    write_register(&ppu, 1, 0x0a);
+    advance_background_fixture(&ppu, 321u - ppu.dot);
+    static const uint16_t addresses[] = {0x2000, 0x23c0, 0x0010, 0x0018};
+    for (unsigned int i = 0; i < sizeof addresses / sizeof addresses[0]; ++i) {
+        check(ppu.memory_strobes.latch_address && !ppu.memory_strobes.read &&
+              ppu.current_access.address == addresses[i], "The background address phase selects the expected byte");
+        advance_background_fixture(&ppu, 1);
+        check(!ppu.memory_strobes.latch_address && ppu.memory_strobes.read &&
+              ppu.current_access.address == addresses[i], "The data strobe follows the corresponding address phase");
+        advance_background_fixture(&ppu, 1);
+    }
+    advance_background_fixture(&ppu, 342u - ppu.dot);
+    check(ppu.pixel_valid && ppu.pixel.x == 0 && ppu.pixel.y == 0 && ppu.pixel.color == 0x11,
+          "The first tile's low plane selects the first palette entry");
+    advance_background_fixture(&ppu, 1);
+    check(ppu.pixel_valid && ppu.pixel.x == 1 && ppu.pixel.color == 0x0d,
+          "The next transparent pixel selects the backdrop");
+    advance_background_fixture(&ppu, 7);
+    check(ppu.pixel_valid && ppu.pixel.x == 8 && ppu.pixel.color == 0x22,
+          "The next tile's high plane selects the second palette entry");
+}
+
+static void check_control_pattern_boundary(bool before_fetch)
+{
+    SdnesPpu ppu;
+    static const uint8_t chr[8192] = {[0] = 0x5a, [0x1000] = 0xa5};
+    start_warm(&ppu);
+    write_register(&ppu, 1, 0x08);
+    advance_sprite_dots(&ppu, 323, chr);
+    check(ppu.dot == 324, "The PPUCTRL write starts next to the pattern address phase");
+    if (before_fetch)
+        write_register(&ppu, 0, 0x10);
+    advance_sprite_dots(&ppu, 1, chr);
+    uint16_t expected = before_fetch ? 0x1000 : 0;
+    check(ppu.dot == 325 && ppu.memory_strobes.latch_address && ppu.current_access.address == expected,
+          "Dot 325 selects the pattern bank while latching the address");
+    if (!before_fetch)
+        write_register(&ppu, 0, 0x10);
+    advance_sprite_dots(&ppu, 1, chr);
+    check(ppu.memory_strobes.read && ppu.current_access.address == expected,
+          "The read strobe retains its address after a late control write");
+    advance_sprite_dots(&ppu, 1, chr);
+    check(ppu.background.fetched_low == (before_fetch ? 0xa5 : 0x5a),
+          "The fetched tile byte comes from the bank selected at the address phase");
+}
+
+static void check_board_control_write(unsigned int write_data_dot, unsigned int boundary_dot,
+                                      uint8_t value, unsigned int expected_address_bit)
+{
+    enum { HEADER = 16, PRG = 16384, CHR = 8192 };
+    uint8_t image[HEADER + PRG + CHR] = {0x4e, 0x45, 0x53, 0x1a, 1, 1, 1};
+    const uint8_t program[] = {0xa9, value, 0x8d, 0x00, 0x20, 0x4c, 0x05, 0x80};
+    memcpy(image + HEADER, program, sizeof program);
+    image[HEADER + 0x3ffd] = 0x80;
+    SdnesCartridge *cartridge = NULL;
+    SdnesBoard board;
+    check(sdnes_cartridge_load(image, sizeof image, &cartridge) == SDNES_CARTRIDGE_OK &&
+          sdnes_board_power(&board, cartridge, 0, true), "Power on the PPUCTRL boundary fixture");
+
+    /* Start the CPU after the PPU warms up, at the same relative phase as the inherited fixture. */
+    SdnesPpu *ppu = &board.ppu;
+    start_warm(ppu);
+    write_register(ppu, 1, 0x08);
+    advance_dots(ppu, 341u + write_data_dot - 38u, 0);
+    board.master_transition = ppu->master_transition;
+    int ppu_drive = sdnes_ppu_publish_memory(ppu);
+    sdnes_bus_set_chip(&board.ppu_ad, ppu_drive);
+    if (ppu->memory_strobes.read)
+        sdnes_bus_set_external(&board.ppu_ad, 0);
+    sdnes_bus_resolve(&board.ppu_ad, 0);
+    board.ppu_address = ppu->current_access.address;
+    board.reset.released = true;
+    sdnes_rp2a03_apply_reset(&board.cpu, true);
+    sdnes_bus_set_chip(&board.cpu_data, sdnes_rp2a03_publish_cycle(&board.cpu, true));
+
+    bool saw_boundary = false;
+    bool saw_write = false;
+    bool closed = false;
+    for (unsigned int edge = 0; edge < 340; ++edge) {
+        if (!sdnes_board_advance(&board, 1)) {
+            fprintf(stderr, "PPUCTRL boundary fixture failed at dot %u, phase %u, fault %d\n",
+                    ppu->dot, board.cpu.cycle_phase, (int)board.fault.kind);
+            exit(EXIT_FAILURE);
+        }
+        bool selected = board.cpu_selection == SDNES_CPU_MEMORY_PPU;
+        if (!saw_write && selected && board.cpu.external_address == 0x2000 && !board.cpu.external_read &&
+            board.cpu_data.sample.driven == UINT8_MAX) {
+            check(ppu->dot == write_data_dot && board.cpu.cycle_phase == 12 && ppu->control == value,
+                  "The CPU drives the new PPUCTRL byte at phase 12 on the specified raster dot");
+            saw_write = true;
+        }
+        if (!saw_boundary && ppu->dot == boundary_dot) {
+            unsigned int address_bit = boundary_dot == 257 ? ppu->v & 0x0400u : board.ppu_address & 0x1000u;
+            check(address_bit == expected_address_bit, "The board resolves the address from the expected write order");
+            saw_boundary = true;
+        }
+        if (saw_write && !selected) {
+            check(board.cpu.cycle_phase == 0 && saw_boundary, "The selected write closes at the next CPU boundary");
+            closed = true;
+            break;
+        }
+    }
+    check(saw_boundary && saw_write && closed, "The production board scheduler reaches all three observed events");
+    sdnes_cartridge_free(cartridge);
+}
+
 int main(void)
 {
     for (unsigned int offset = 0; offset <= 6; offset += 2) {
@@ -791,5 +963,15 @@ int main(void)
     check_rejected_misaligned_candidate();
     check_copied_misaligned_candidate(0, 5);
     check_copied_misaligned_candidate(0x40, 4);
+    check_control_scroll_boundary(false);
+    check_control_scroll_boundary(true);
+    check_sprite_dummy_before_scroll();
+    check_background_fetch_sequence();
+    check_control_pattern_boundary(false);
+    check_control_pattern_boundary(true);
+    check_board_control_write(256, 257, 0x01, 0x0400);
+    check_board_control_write(257, 257, 0x01, 0);
+    check_board_control_write(324, 325, 0x10, 0x1000);
+    check_board_control_write(325, 325, 0x10, 0);
     return EXIT_SUCCESS;
 }
