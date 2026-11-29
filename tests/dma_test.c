@@ -137,7 +137,7 @@ static void check_internal_status(void)
 }
 
 static SdnesCartridge *load_board(SdnesBoard *board, const uint8_t *program, size_t length,
-                                 int sample_at_c016)
+                                 unsigned int sample_offset, int sample)
 {
     enum { HEADER = 16, PRG = 16384, CHR = 8192 };
     uint8_t image[HEADER + PRG + CHR] = {0x4e, 0x45, 0x53, 0x1a, 1, 1};
@@ -146,9 +146,9 @@ static SdnesCartridge *load_board(SdnesBoard *board, const uint8_t *program, siz
     memcpy(prg, program, length);
     for (unsigned int byte = 0; byte < 256; ++byte)
         prg[0x200u + byte] = (uint8_t)(byte ^ 0x5au);
-    if (sample_at_c016 != SDNES_BUS_RELEASED) {
-        check(length <= 0x16, "The sample must follow the test program");
-        prg[0x16] = (uint8_t)sample_at_c016;
+    if (sample != SDNES_BUS_RELEASED) {
+        check(length <= sample_offset && sample_offset < PRG, "The sample must follow the test program");
+        prg[sample_offset] = (uint8_t)sample;
     }
     prg[0x3ffc] = 0;
     prg[0x3ffd] = 0x80;
@@ -160,7 +160,7 @@ static SdnesCartridge *load_board(SdnesBoard *board, const uint8_t *program, siz
 
 static SdnesCartridge *start_board(SdnesBoard *board, const uint8_t *program, size_t length)
 {
-    return load_board(board, program, length, SDNES_BUS_RELEASED);
+    return load_board(board, program, length, 0, SDNES_BUS_RELEASED);
 }
 
 static void step_board(SdnesBoard *board)
@@ -329,11 +329,59 @@ static void check_wram_overlap(uint8_t bit_five)
     sdnes_cartridge_free(cartridge);
 }
 
+static void prepare_dmc(SdnesDmc *dmc, uint8_t length, unsigned int fetched, unsigned int lead_cycles)
+{
+    sdnes_dmc_write(dmc, 0x4010, 0x0f);
+    sdnes_dmc_write(dmc, 0x4013, length);
+    sdnes_dmc_enable(dmc, true, true);
+    for (unsigned int i = 0; i < fetched; ++i)
+        sdnes_dmc_fetch(dmc, 0);
+    for (unsigned int i = 0; i < 428 + 7 * 54 - lead_cycles; ++i)
+        sdnes_dmc_clock(dmc);
+}
+
+static void check_dmc_address_paths(unsigned int offset)
+{
+    static const uint8_t program[] = {0xad, 0x16, 0x40, 0xea}; /* LDA $4016; NOP */
+    SdnesBoard board;
+    SdnesCartridge *cartridge = load_board(&board, program, sizeof program, offset, 0xbf);
+    close_board_cycle(&board);
+    check(board.cpu.get_cycle, "The CPU begins the address fetch on GET");
+    set_held_read(&board, 0x8000);
+    prepare_dmc(&board.cpu.apu.dmc, 2, offset, 3);
+
+    for (unsigned int i = 0; i < 3; ++i)
+        close_board_cycle(&board);
+    check(board.cpu.external_address == 0x4016 && board.cpu.controller_read_port == 1,
+          "The original CPU read selects controller port 1");
+    close_board_cycle(&board);
+    close_board_cycle(&board);
+    check(board.cpu.controller_read_port == 1, "The held alignment cycles retain that controller selection");
+    close_board_cycle(&board);
+    uint16_t sample_address = (uint16_t)(0xc000u | offset);
+    check(board.cpu.cpu.bus_address == 0x4016 && board.cpu.external_address == sample_address &&
+          board.cpu.controller_read_port == offset - 0x15u,
+          "The DMC address selects the internal status register or the corresponding controller port");
+    find_bus_data(&board, sample_address, true);
+    SdnesBusSample bus = board.cpu_data.sample;
+    if (offset == 0x15) {
+        board.cpu.apu.frame_interrupt_status = true;
+        board.cpu.apu.frame_interrupt_requested = true;
+        check(bus.value == 0xbf, "The ROM byte remains on the bus during the simultaneous APU status read");
+        close_board_cycle(&board);
+        check(!board.cpu.apu.frame_interrupt_requested, "The internal status read acknowledges the frame IRQ");
+    } else {
+        check(bus.value == 0xa0 && bus.conflict == 0x1f && bus.known == UINT8_MAX,
+              "The selected controller pulls the five overlapping lines low on the ROM bus");
+    }
+    sdnes_cartridge_free(cartridge);
+}
+
 static void check_dmc_controller_overlap(uint8_t rom_d0)
 {
     static const uint8_t program[] = {0xad, 0x00, 0x40, 0x4c, 0x03, 0x80}; /* LDA $4000; JMP $8003 */
     SdnesBoard board;
-    SdnesCartridge *cartridge = load_board(&board, program, sizeof program, rom_d0);
+    SdnesCartridge *cartridge = load_board(&board, program, sizeof program, 0x16, rom_d0);
     close_board_cycle(&board);
     check(board.cpu.get_cycle, "The CPU starts on GET");
     board.controllers[0].buttons = 1;
@@ -341,13 +389,7 @@ static void check_dmc_controller_overlap(uint8_t rom_d0)
     set_held_read(&board, 0x8000);
 
     SdnesDmc *dmc = &board.cpu.apu.dmc;
-    sdnes_dmc_write(dmc, 0x4010, 0x0f);
-    sdnes_dmc_write(dmc, 0x4013, 2);
-    sdnes_dmc_enable(dmc, true, true);
-    for (unsigned int i = 0; i < 0x16; ++i)
-        sdnes_dmc_fetch(dmc, 0);
-    for (unsigned int i = 0; i < 428 + 7 * 54 - 3; ++i)
-        sdnes_dmc_clock(dmc);
+    prepare_dmc(dmc, 2, 0x16, 3);
     sdnes_dmc_write(dmc, 0x4011, 64);
 
     for (unsigned int i = 0; i < 6; ++i)
@@ -376,6 +418,64 @@ static void check_dmc_controller_overlap(uint8_t rom_d0)
     sdnes_cartridge_free(cartridge);
 }
 
+static void check_aborted_reload(bool cpu_write, bool explicit_stop)
+{
+    const uint8_t program[] = {cpu_write ? 0x8d : 0xad, 0x10, 0x00, 0xea}; /* STA/LDA $0010; NOP */
+    SdnesBoard board;
+    SdnesCartridge *cartridge = start_board(&board, program, sizeof program);
+    close_board_cycle(&board);
+    set_held_read(&board, 0x8000);
+
+    SdnesDmc *dmc = &board.cpu.apu.dmc;
+    prepare_dmc(dmc, explicit_stop ? 1 : 0, explicit_stop ? 1 : 0, explicit_stop ? 2 : 3);
+    if (explicit_stop)
+        sdnes_dmc_enable(dmc, false, true);
+    close_board_cycle(&board);
+    if (!explicit_stop)
+        sdnes_dmc_fetch(dmc, 0xff);
+    close_board_cycle(&board);
+    close_board_cycle(&board);
+    check(board.cpu.external_address == 0x0010 && board.cpu.external_read != cpu_write,
+          "The DMC reload reaches its halt opportunity during the selected CPU access");
+
+    close_board_cycle(&board);
+    check(board.cpu.external_address == (cpu_write ? 0x8003 : 0x0010),
+          "An aborted reload can hold a read but cannot delay the simultaneous write");
+    close_board_cycle(&board);
+    check(board.cpu.external_address == (cpu_write ? 0x8004 : 0x8003) && !dmc->buffer_full,
+          "The aborted reload does not fetch a byte after its one halt opportunity");
+    sdnes_cartridge_free(cartridge);
+}
+
+static void check_dmc_stop_after_halt(void)
+{
+    static const uint8_t program[] = {0xad, 0x10, 0x00, 0xea}; /* LDA $0010; NOP */
+    SdnesBoard board;
+    SdnesCartridge *cartridge = start_board(&board, program, sizeof program);
+    close_board_cycle(&board);
+    set_held_read(&board, 0x8000);
+    SdnesDmc *dmc = &board.cpu.apu.dmc;
+    prepare_dmc(dmc, 1, 1, 2);
+    close_board_cycle(&board);
+    close_board_cycle(&board);
+    sdnes_dmc_enable(dmc, false, true);
+    close_board_cycle(&board);
+    check(board.cpu.external_address == 0x0010, "The selected CPU read coincides with the delayed DMC stop");
+    close_board_cycle(&board);
+    close_board_cycle(&board);
+    check(dmc->bytes_remaining == 0 && board.cpu.external_address == 0x0010,
+          "The stopped reader leaves the CPU held up to the scheduled GET");
+    close_board_cycle(&board);
+    check(board.cpu.external_address == 0xc001 && board.cpu.bus_owner == RP2A03_DMC_READ,
+          "Once the DMC halted the CPU, the physical sample read still takes place");
+    close_board_cycle(&board);
+    check(!dmc->buffer_full && board.cpu.external_address == 0x0010,
+          "The stopped reader discards the fetched byte and releases the CPU");
+    close_board_cycle(&board);
+    check(board.cpu.external_address == 0x8003, "The released CPU completes its held read");
+    sdnes_cartridge_free(cartridge);
+}
+
 int main(void)
 {
     check_oam_dma(false);
@@ -390,7 +490,15 @@ int main(void)
     check_oam_tail(253, false);
     check_wram_overlap(0);
     check_wram_overlap(0x20);
+    check_dmc_address_paths(0x15);
+    check_dmc_address_paths(0x16);
+    check_dmc_address_paths(0x17);
     check_dmc_controller_overlap(0);
     check_dmc_controller_overlap(1);
+    check_aborted_reload(false, false);
+    check_aborted_reload(true, false);
+    check_aborted_reload(false, true);
+    check_aborted_reload(true, true);
+    check_dmc_stop_after_halt();
     return EXIT_SUCCESS;
 }
