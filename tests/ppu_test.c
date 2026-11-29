@@ -24,13 +24,18 @@ static void clock_ppu(SdnesPpu *ppu, unsigned int transitions, uint8_t memory_da
           "The PPU sampled a fully driven test bus");
 }
 
+static int advance_dot(SdnesPpu *ppu, uint8_t memory_data)
+{
+    clock_ppu(ppu, sdnes_ppu_next_dot(ppu, true), memory_data);
+    int drive = sdnes_ppu_advance_dot(ppu);
+    sdnes_ppu_publish_memory(ppu);
+    return drive;
+}
+
 static void advance_dots(SdnesPpu *ppu, unsigned int count, uint8_t memory_data)
 {
-    for (unsigned int i = 0; i < count; ++i) {
-        clock_ppu(ppu, sdnes_ppu_next_dot(ppu, true), memory_data);
-        sdnes_ppu_advance_dot(ppu);
-        sdnes_ppu_publish_memory(ppu);
-    }
+    for (unsigned int i = 0; i < count; ++i)
+        advance_dot(ppu, memory_data);
 }
 
 static void start(SdnesPpu *ppu, unsigned int offset)
@@ -359,6 +364,140 @@ static void check_oam_writes(unsigned int offset)
     check(read_register(&ppu, 4) == 0x5a, "Post-render $2004 reads back primary OAM");
 }
 
+static int advance_sprite_dots(SdnesPpu *ppu, unsigned int count, const uint8_t chr[8192])
+{
+    int drive = SDNES_BUS_RELEASED;
+    for (unsigned int i = 0; i < count; ++i) {
+        uint16_t current = ppu->current_access.address;
+        uint8_t data = chr != NULL && current < 8192 ? chr[current] : 0;
+        drive = advance_dot(ppu, data);
+    }
+    return drive;
+}
+
+static void load_primary_oam(SdnesPpu *ppu, const uint8_t oam[256])
+{
+    write_register(ppu, 3, 0);
+    for (unsigned int i = 0; i < 256; ++i)
+        write_register(ppu, 4, oam[i]);
+}
+
+static void write_palette(SdnesPpu *ppu, uint16_t location, uint8_t data)
+{
+    address(ppu, location);
+    write_register(ppu, 7, data);
+    advance_dots(ppu, 1, 0);
+}
+
+static void check_sprite_pixel(uint8_t x, uint8_t attributes, uint8_t mask,
+                               uint8_t color, bool hit, bool overlap)
+{
+    SdnesPpu ppu;
+    uint8_t chr[8192] = {0};
+    memset(chr, 0xff, 8); /* Opaque background tile zero. */
+    chr[0x10] = 0x80;
+    start_warm(&ppu);
+
+    uint8_t oam[256];
+    memset(oam, 0xff, sizeof oam);
+    oam[0] = 0;
+    oam[1] = 1;
+    oam[2] = attributes;
+    oam[3] = x;
+    if (overlap) {
+        oam[4] = 0;
+        oam[5] = 1;
+        oam[6] = 1;
+        oam[7] = x;
+    }
+    load_primary_oam(&ppu, oam);
+    write_palette(&ppu, 0x3f00, 0x0f);
+    write_palette(&ppu, 0x3f01, 0x11);
+    write_palette(&ppu, 0x3f11, 0x25);
+    write_palette(&ppu, 0x3f15, 0x35);
+    write_register(&ppu, 5, 0);
+    write_register(&ppu, 5, 0);
+    write_register(&ppu, 1, mask);
+    advance_sprite_dots(&ppu, 683u - ppu.dot + x, chr);
+    check(ppu.pixel_valid && ppu.pixel.x == x && ppu.pixel.y == 1 &&
+          ppu.pixel.color == color && ppu.pixel.emphasis == 0,
+          "The visible pixel reflects sprite priority and left-edge clipping");
+    check(!ppu.sprite_zero_hit, "Sprite zero is clear on the pixel's comparison dot");
+
+    SdnesPpuCpuPort port = select_register(&ppu, 2, true);
+    check((port.data_drive & 0x40) == 0, "A held $2002 read initially samples sprite zero clear");
+    clock_ppu(&ppu, 1, 0);
+    check(!ppu.pixel_valid && !ppu.sprite_zero_hit, "Sprite zero does not latch between raster dots");
+    int next_drive = advance_sprite_dots(&ppu, 1, chr);
+    check(ppu.sprite_zero_hit == hit, "The hit latches on the following dot unless clipped or at X=255");
+    if (hit)
+        check(next_drive >= 0 && (next_drive & 0x40) != 0, "The hit updates the held status byte");
+    else
+        check(next_drive == SDNES_BUS_RELEASED, "Without a hit the held status byte needs no new drive");
+    close_register(&ppu, true, (SdnesBusSample){0});
+}
+
+static void check_flipped_tall_sprite(void)
+{
+    SdnesPpu ppu;
+    uint8_t chr[8192] = {[0x1037] = 1};
+    uint8_t oam[256];
+    memset(oam, 0xff, sizeof oam);
+    oam[0] = 0;
+    oam[1] = 3;
+    oam[2] = 0xc0;
+    oam[3] = 0;
+
+    start_warm(&ppu);
+    load_primary_oam(&ppu, oam);
+    write_palette(&ppu, 0x3f11, 0x27);
+    write_register(&ppu, 0, 0x20);
+    write_register(&ppu, 1, 0x14);
+    advance_sprite_dots(&ppu, 341u - ppu.dot + 261u, chr);
+    check(ppu.memory_strobes.latch_address && ppu.current_access.address == 0x1037,
+          "The vertically flipped tall sprite fetches the selected bank and bottom row");
+    advance_sprite_dots(&ppu, 2, chr);
+    check(ppu.memory_strobes.latch_address && ppu.current_access.address == 0x103f,
+          "The high pattern plane is eight bytes after the low plane");
+    advance_sprite_dots(&ppu, 342u - ppu.dot, chr);
+    check(ppu.pixel_valid && ppu.pixel.x == 0 && ppu.pixel.y == 1 &&
+          ppu.pixel.color == 0x27 && ppu.pixel.emphasis == 0,
+          "The horizontally flipped sprite displays the low bit first");
+}
+
+static void check_oam_evaluation(void)
+{
+    SdnesPpu ppu;
+    uint8_t oam[256];
+    memset(oam, 0xff, sizeof oam);
+    for (unsigned int sprite = 0; sprite < 8; ++sprite) {
+        oam[sprite * 4u] = 0;
+        oam[sprite * 4u + 1u] = (uint8_t)(sprite + 0x10u);
+    }
+    oam[9 * 4 + 1] = 0;
+    start_warm(&ppu);
+    load_primary_oam(&ppu, oam);
+    write_register(&ppu, 1, 0x18);
+    advance_sprite_dots(&ppu, 341u - ppu.dot + 64u, NULL);
+    check(read_register(&ppu, 4) == 0xff && ppu.secondary_oam[0] == 0xff,
+          "Secondary OAM is cleared before evaluation starts");
+    advance_sprite_dots(&ppu, 1, NULL);
+    check(read_register(&ppu, 4) == 0 && ppu.secondary_oam[0] == 0xff,
+          "The odd dot reads primary OAM before the even write");
+    advance_sprite_dots(&ppu, 1, NULL);
+    check(ppu.secondary_oam[0] == 0, "The even dot copies the latched primary byte");
+    advance_sprite_dots(&ppu, 130u - ppu.dot, NULL);
+    check(!ppu.sprite_overflow && ppu.secondary_oam[29] == 0x17, "The eighth sprite is present before overflow");
+    advance_sprite_dots(&ppu, 2, NULL);
+    check(ppu.sprite_overflow && (read_register(&ppu, 2) & 0x20) == 0,
+          "The diagonal comparison sets overflow before the CPU status latch is updated");
+    advance_sprite_dots(&ppu, 1, NULL);
+    check((read_register(&ppu, 2) & 0x20) != 0, "The status bit becomes visible on the following dot");
+    sdnes_ppu_apply_reset(&ppu, false);
+    sdnes_ppu_apply_reset(&ppu, true);
+    check((read_register(&ppu, 2) & 0x20) == 0, "Warm reset clears sprite overflow");
+}
+
 int main(void)
 {
     for (unsigned int offset = 0; offset <= 6; offset += 2) {
@@ -379,5 +518,14 @@ int main(void)
     check_scroll_copy(253, 0x2206);
     check_scroll_copy(254, 0x240f);
     check_blanked_color();
+    check_sprite_pixel(0, 0, 0x1e, 0x25, true, false);
+    check_sprite_pixel(0, 0x20, 0x1e, 0x11, true, false);
+    check_sprite_pixel(0, 0, 0x18, 0x0f, false, false);
+    check_sprite_pixel(0, 0, 0x1c, 0x25, false, false);
+    check_sprite_pixel(254, 0, 0x1e, 0x25, true, false);
+    check_sprite_pixel(255, 0, 0x1e, 0x25, false, false);
+    check_sprite_pixel(8, 0x20, 0x1e, 0x11, true, true);
+    check_flipped_tall_sprite();
+    check_oam_evaluation();
     return EXIT_SUCCESS;
 }
