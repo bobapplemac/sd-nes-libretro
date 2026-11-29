@@ -3,7 +3,7 @@
 SD-NES-Libretro is a C17 port in development for the NTSC NES-CPU-07. The
 current native target contains the NROM cartridge loader and address
 mapping, bus resolution, SRAM, controllers, console reset and the
-RP2A03G instruction sequencer. To reproduce
+RP2A03G processor, DMA and audio channels. To reproduce
 the reference replay and see the qualification status,
 read the [reference baseline](docs/reference-baseline.md).
 

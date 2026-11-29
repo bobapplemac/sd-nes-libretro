@@ -115,3 +115,16 @@ and is MIT-licensed by SingleStepTests.
 The Windows Git checkout initially converted the JSON files to CRLF and
 failed the first hash check. Exporting the exact LF blob bytes resolved it
 without weakening the hash comparison.
+
+## Native APU and RP2A03G bus timing
+
+The C audio channels, sequencer and status port translate Turbo's
+`src/SDNES.Core/Hardware/Apu` source. The RP2A03G wrapper translates
+`Rp2A03G.cs` and `Rp2A03G.Dma.cs`. The directed tests cover NTSC frame
+clock and IRQ boundaries, length reload collisions, DAC gating, DMC wrap
+and abort behavior, M2 and write strobes, the internal `$4015` data path,
+513/514-cycle OAM transfers and the DMC halt/dummy/fetch sequence. All
+five native CTests pass in Debug, Release and ASan/UBSan. Clang static
+analysis reported no findings for the new source or tests.
+DMA overlap and reset behavior at motherboard level remain to be compared
+against the pinned references.

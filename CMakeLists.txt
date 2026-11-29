@@ -22,14 +22,17 @@ if(SDNES_SANITIZE)
 endif()
 
 add_library(sdnes_core STATIC
+    src/core/apu.c
     src/core/bus.c
     src/core/cartridge.c
     src/core/controller.c
     src/core/cpu.c
     src/core/cpu_alu.c
     src/core/cpu_opcode.c
+    src/core/dmc.c
     src/core/ram.c
-    src/core/reset.c)
+    src/core/reset.c
+    src/core/rp2a03.c)
 target_include_directories(sdnes_core PUBLIC src/core)
 set_target_properties(sdnes_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -44,6 +47,12 @@ if(BUILD_TESTING)
     add_executable(cpu_test tests/cpu_test.c)
     target_link_libraries(cpu_test PRIVATE sdnes_core)
     add_test(NAME cpu_cycles COMMAND cpu_test)
+    add_executable(apu_test tests/apu_test.c)
+    target_link_libraries(apu_test PRIVATE sdnes_core)
+    add_test(NAME apu_timing COMMAND apu_test)
+    add_executable(dma_test tests/dma_test.c)
+    target_link_libraries(dma_test PRIVATE sdnes_core)
+    add_test(NAME dma_timing COMMAND dma_test)
     add_executable(cpu_vectors tests/cpu_vectors.c)
     target_link_libraries(cpu_vectors PRIVATE sdnes_core)
 endif()
