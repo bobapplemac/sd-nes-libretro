@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$VerifyFaultDetection)
+param([switch]$VerifyFaultDetection, [switch]$AudioVideo)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -21,10 +21,15 @@ function Export-Reference([string]$Name, [string]$Commit, [string[]]$Paths,
     return $destination
 }
 
-$canonicalSource = Export-Reference 'sd-nes' $canonical @('src/SDNES.Core')
+$canonicalPaths = @('src/SDNES.Core')
 $turboPaths = @(
     'src/SDNES.Core', 'tests/Differential', 'docs/Performance/Headless/BenchmarkFixture.cs', 'global.json'
 )
+if ($AudioVideo) {
+    $canonicalPaths += 'src/SDNES.Presentation'
+    $turboPaths += @('src/SDNES.Presentation', 'docs/Performance/ObservationReplay')
+}
+$canonicalSource = Export-Reference 'sd-nes' $canonical $canonicalPaths
 $turboSource = Export-Reference 'sd-nes-turbo' $turbo $turboPaths
 $project = Join-Path $turboSource 'tests/Differential/Differential.csproj'
 $canonicalCore = Join-Path $canonicalSource 'src/SDNES.Core/SDNES.Core.csproj'
@@ -74,6 +79,22 @@ try {
         catch {
             if ($_.Exception.Message -notlike 'transfers diverged at alignment 0 *') { throw }
             "Injected controller change detected. $($_.Exception.Message)"
+        }
+    }
+
+    if ($AudioVideo) {
+        $PSNativeCommandUseErrorActionPreference = $true
+        $replayProject = Join-Path $turboSource 'docs/Performance/ObservationReplay/ObservationReplay.csproj'
+        foreach ($reference in @('canonical', 'turbo')) {
+            $sourceRoot = if ($reference -eq 'canonical') { $canonicalSource } else { $turboSource }
+            $build = Join-Path $output "$reference-av"
+            dotnet restore $replayProject --configfile $nugetConfig --artifacts-path $build `
+                "-p:SourceRoot=$sourceRoot"
+            dotnet build $replayProject -c Release --no-restore --artifacts-path $build `
+                "-p:SourceRoot=$sourceRoot"
+            $report = @(dotnet (Join-Path $build 'bin/ObservationReplay/release/ObservationReplay.dll'))
+            $report | Set-Content -LiteralPath (Join-Path $output "$reference-av.txt") -Encoding utf8
+            $report
         }
     }
 }

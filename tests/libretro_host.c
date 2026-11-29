@@ -1,0 +1,331 @@
+#define RETRO_IMPORT_SYMBOLS
+#include <libretro.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+typedef HMODULE Library;
+typedef FARPROC Symbol;
+
+static Library open_library(const char *path) { return LoadLibraryA(path); }
+static Symbol find_symbol(Library module, const char *name) { return GetProcAddress(module, name); }
+static void close_library(Library module) { FreeLibrary(module); }
+#else
+#include <dlfcn.h>
+typedef void *Library;
+typedef void *Symbol;
+
+static Library open_library(const char *path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
+static Symbol find_symbol(Library module, const char *name) { return dlsym(module, name); }
+static void close_library(Library module) { dlclose(module); }
+#endif
+
+typedef struct {
+    void (RETRO_CALLCONV *retro_set_environment)(retro_environment_t);
+    void (RETRO_CALLCONV *retro_set_video_refresh)(retro_video_refresh_t);
+    void (RETRO_CALLCONV *retro_set_audio_sample)(retro_audio_sample_t);
+    void (RETRO_CALLCONV *retro_set_audio_sample_batch)(retro_audio_sample_batch_t);
+    void (RETRO_CALLCONV *retro_set_input_poll)(retro_input_poll_t);
+    void (RETRO_CALLCONV *retro_set_input_state)(retro_input_state_t);
+    void (RETRO_CALLCONV *retro_init)(void);
+    void (RETRO_CALLCONV *retro_deinit)(void);
+    unsigned int (RETRO_CALLCONV *retro_api_version)(void);
+    void (RETRO_CALLCONV *retro_get_system_info)(struct retro_system_info *);
+    void (RETRO_CALLCONV *retro_get_system_av_info)(struct retro_system_av_info *);
+    void (RETRO_CALLCONV *retro_set_controller_port_device)(unsigned int, unsigned int);
+    void (RETRO_CALLCONV *retro_reset)(void);
+    void (RETRO_CALLCONV *retro_run)(void);
+    size_t (RETRO_CALLCONV *retro_serialize_size)(void);
+    bool (RETRO_CALLCONV *retro_serialize)(void *, size_t);
+    bool (RETRO_CALLCONV *retro_unserialize)(const void *, size_t);
+    void (RETRO_CALLCONV *retro_cheat_reset)(void);
+    void (RETRO_CALLCONV *retro_cheat_set)(unsigned int, bool, const char *);
+    bool (RETRO_CALLCONV *retro_load_game)(const struct retro_game_info *);
+    bool (RETRO_CALLCONV *retro_load_game_special)(unsigned int, const struct retro_game_info *, size_t);
+    void (RETRO_CALLCONV *retro_unload_game)(void);
+    unsigned int (RETRO_CALLCONV *retro_get_region)(void);
+    void *(RETRO_CALLCONV *retro_get_memory_data)(unsigned int);
+    size_t (RETRO_CALLCONV *retro_get_memory_size)(unsigned int);
+} Api;
+
+static void check(bool pass, const char *description)
+{
+    if (!pass) {
+        fprintf(stderr, "%s\n", description);
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void load_symbol(Library module, const char *name, void *destination, size_t size)
+{
+    Symbol symbol = find_symbol(module, name);
+    if (symbol == NULL || size != sizeof symbol) {
+        fprintf(stderr, "Missing or incompatible ABI symbol %s\n", name);
+        exit(EXIT_FAILURE);
+    }
+    memcpy(destination, &symbol, size);
+}
+
+static Api load_api(Library module)
+{
+    Api api;
+#define LOAD(name) load_symbol(module, #name, &api.name, sizeof api.name)
+    LOAD(retro_set_environment);
+    LOAD(retro_set_video_refresh);
+    LOAD(retro_set_audio_sample);
+    LOAD(retro_set_audio_sample_batch);
+    LOAD(retro_set_input_poll);
+    LOAD(retro_set_input_state);
+    LOAD(retro_init);
+    LOAD(retro_deinit);
+    LOAD(retro_api_version);
+    LOAD(retro_get_system_info);
+    LOAD(retro_get_system_av_info);
+    LOAD(retro_set_controller_port_device);
+    LOAD(retro_reset);
+    LOAD(retro_run);
+    LOAD(retro_serialize_size);
+    LOAD(retro_serialize);
+    LOAD(retro_unserialize);
+    LOAD(retro_cheat_reset);
+    LOAD(retro_cheat_set);
+    LOAD(retro_load_game);
+    LOAD(retro_load_game_special);
+    LOAD(retro_unload_game);
+    LOAD(retro_get_region);
+    LOAD(retro_get_memory_data);
+    LOAD(retro_get_memory_size);
+#undef LOAD
+    return api;
+}
+
+static enum retro_pixel_format accepted_format;
+static unsigned int offered_formats;
+static unsigned int descriptor_count;
+static bool polled;
+static bool a_pressed[2];
+static unsigned int reads[2];
+static unsigned int videos;
+static unsigned int batches;
+static unsigned int sample_calls;
+static uint64_t samples;
+static uint64_t pcm_fingerprint;
+
+static bool RETRO_CALLCONV environment(unsigned int command, void *data)
+{
+    if (command == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
+        ++offered_formats;
+        return *(const enum retro_pixel_format *)data == accepted_format;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS) {
+        const struct retro_input_descriptor *descriptors = data;
+        descriptor_count = 0;
+        while (descriptors[descriptor_count].description != NULL) {
+            check(descriptor_count < 16, "Too many input descriptors");
+            check(descriptors[descriptor_count].port < 2 &&
+                  descriptors[descriptor_count].device == RETRO_DEVICE_JOYPAD,
+                  "Descriptors advertise standard joypads on ports 0 and 1");
+            ++descriptor_count;
+        }
+        return true;
+    }
+    return false;
+}
+
+static void RETRO_CALLCONV poll_input(void)
+{
+    check(!polled, "retro_run must poll each input snapshot only once");
+    polled = true;
+}
+
+static int16_t RETRO_CALLCONV get_input(unsigned int port, unsigned int device, unsigned int index,
+                                        unsigned int button)
+{
+    check(polled && port < 2 && device == RETRO_DEVICE_JOYPAD && index == 0,
+          "Core reads joypads after polling");
+    ++reads[port];
+    return button == RETRO_DEVICE_ID_JOYPAD_A && a_pressed[port] ? 1 : 0;
+}
+
+static void RETRO_CALLCONV video(const void *data, unsigned int width, unsigned int height, size_t pitch)
+{
+    check(polled && data != NULL && width == 256 && height == 240, "Complete software frame");
+    if (accepted_format == RETRO_PIXEL_FORMAT_XRGB8888) {
+        const uint32_t *pixels = data;
+        check(pitch == 1024 && pixels[0] == 0x646464 && pixels[256 * 240 - 1] == 0x646464,
+              "XRGB8888 pixel packing, width, and pitch");
+    } else {
+        const uint16_t *pixels = data;
+        uint16_t expected = accepted_format == RETRO_PIXEL_FORMAT_RGB565 ? 0x632c : 0x318c;
+        check(pitch == 512 && pixels[0] == expected && pixels[256 * 240 - 1] == expected,
+              "16-bit software pixel packing, width, and pitch");
+    }
+    ++videos;
+}
+
+static void add_sample(int16_t left, int16_t right)
+{
+    check(left == right, "NES mono signal is duplicated into interleaved stereo");
+    ++samples;
+    pcm_fingerprint = (pcm_fingerprint ^ (uint16_t)left) * UINT64_C(1099511628211);
+}
+
+static size_t RETRO_CALLCONV batch_audio(const int16_t *pcm, size_t frames)
+{
+    check(frames >= 798 && frames <= 800, "Audio batch has one frame's worth of PCM");
+    ++batches;
+    for (size_t index = 0; index < frames; ++index)
+        add_sample(pcm[2u * index], pcm[2u * index + 1u]);
+    return frames;
+}
+
+static void RETRO_CALLCONV single_audio(int16_t left, int16_t right)
+{
+    ++sample_calls;
+    add_sample(left, right);
+}
+
+static void run(const Api *api, bool second_pad, bool batched)
+{
+    polled = false;
+    reads[0] = reads[1] = 0;
+    unsigned int previous_videos = videos;
+    unsigned int previous_batches = batches;
+    unsigned int previous_sample_calls = sample_calls;
+    api->retro_run();
+    check(polled && reads[0] == 8 && reads[1] == (second_pad ? 8u : 0u),
+          "One input snapshot per run and no queries for a disconnected pad");
+    check(videos == previous_videos + 1u, "Exactly one video callback per run");
+    check(batched ? batches == previous_batches + 1u && sample_calls == previous_sample_calls :
+                   batches == previous_batches && sample_calls > previous_sample_calls,
+          "Delivery uses the selected audio callback path only");
+}
+
+static void load_fixture(const Api *api)
+{
+    enum { PRG_OFFSET = 16, PRG_SIZE = 16384, IMAGE_SIZE = 16 + PRG_SIZE + 8192 };
+    static const uint8_t header[PRG_OFFSET] = {0x4e, 0x45, 0x53, 0x1a, 1, 1};
+    static const uint8_t program[] = {
+        0x78,                         /* SEI */
+        0x2c, 0x02, 0x20, 0x10, 0xfb, /* Wait for two vblanks and render. */
+        0x2c, 0x02, 0x20, 0x10, 0xfb,
+        0xa9, 0x08, 0x8d, 0x01, 0x20,
+        0xa9, 0x01, 0x8d, 0x16, 0x40, /* $8010: latch both joypads. */
+        0xa9, 0x00, 0x8d, 0x16, 0x40,
+        0xad, 0x16, 0x40, 0x29, 1, 0x85, 0x00,
+        0xad, 0x17, 0x40, 0x29, 1, 0x85, 0x01,
+        0x4c, 0x10, 0x80
+    };
+    uint8_t *image = calloc(IMAGE_SIZE, 1);
+    check(image != NULL, "Allocate the host's independent in-memory fixture");
+    memcpy(image, header, sizeof header);
+    memcpy(image + PRG_OFFSET, program, sizeof program);
+    image[PRG_OFFSET + 0x3ffd] = 0x80;
+    struct retro_game_info info = {.path = "unopened.nes", .data = image, .size = IMAGE_SIZE};
+    check(api->retro_load_game(&info), "Valid in-memory NROM must load through the DLL");
+    check(!api->retro_load_game(&info), "Reject a second content load until unload");
+    memset(image, 0, IMAGE_SIZE);
+    free(image);
+}
+
+static uint64_t run_format(const Api *api, enum retro_pixel_format format, bool batched)
+{
+    accepted_format = format;
+    offered_formats = 0;
+    descriptor_count = 0;
+    a_pressed[0] = true;
+    a_pressed[1] = false;
+    samples = 0;
+    pcm_fingerprint = UINT64_C(14695981039346656037);
+    api->retro_set_audio_sample_batch(batched ? batch_audio : NULL);
+    load_fixture(api);
+    unsigned int offers = format == RETRO_PIXEL_FORMAT_XRGB8888 ? 1u :
+        format == RETRO_PIXEL_FORMAT_RGB565 ? 2u : 3u;
+    check(offered_formats == offers && descriptor_count == 16, "Pixel negotiation and two-port labels");
+    uint8_t *ram = api->retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+    check(ram != NULL && api->retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM) == 2048,
+          "System RAM is available for independent host observation");
+    check(api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) == NULL &&
+          api->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0, "NROM has no battery save region");
+
+    uint64_t edge = 24;
+    for (unsigned int frame = 0; frame < 180; ++frame) {
+        run(api, true, batched);
+        edge += 341u * 262u * 8u;
+        if ((frame & 1u) != 0)
+            edge -= 8;
+        uint64_t expected = edge * 528000u / 472500000u + 1u;
+        if (samples != expected) {
+            fprintf(stderr, "Frame %u sample count %llu, expected %llu\n", frame + 1u,
+                    (unsigned long long)samples, (unsigned long long)expected);
+            exit(EXIT_FAILURE);
+        }
+    }
+    check(ram[0] == 1 && ram[1] == 0, "Joypad states propagate separately to the emulated program");
+    a_pressed[0] = false;
+    a_pressed[1] = true;
+    run(api, true, batched);
+    check(ram[0] == 0 && ram[1] == 1, "Changing both joypads takes effect within the next run");
+    api->retro_set_controller_port_device(1, RETRO_DEVICE_NONE);
+    run(api, false, batched);
+    check(ram[0] == 0 && ram[1] == 0, "Disconnected controller has pulled-up raw data");
+    api->retro_set_controller_port_device(1, RETRO_DEVICE_JOYPAD);
+
+    ram[2047] = 0x9d;
+    api->retro_reset();
+    run(api, true, batched);
+    check(ram[2047] == 0x9d, "Warm reset preserves system RAM");
+    api->retro_unload_game();
+    api->retro_unload_game();
+    check(api->retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM) == 0, "Unloaded RAM region is empty");
+    return pcm_fingerprint;
+}
+
+int main(int argc, char **argv)
+{
+    check(argc == 2, "Usage: libretro_host <shared-library>");
+    Library module = open_library(argv[1]);
+    check(module != NULL, "Open the real shared library");
+    Api api = load_api(module);
+    check(api.retro_api_version() == RETRO_API_VERSION, "Libretro API version");
+    struct retro_system_info info;
+    api.retro_get_system_info(&info);
+    check(!info.need_fullpath && !info.block_extract && strcmp(info.valid_extensions, "nes") == 0,
+          "System info describes in-memory NES content");
+
+    api.retro_set_environment(environment);
+    api.retro_set_video_refresh(video);
+    api.retro_set_audio_sample(single_audio);
+    api.retro_set_input_poll(poll_input);
+    api.retro_set_input_state(get_input);
+    api.retro_init();
+    struct retro_system_av_info av;
+    api.retro_get_system_av_info(&av);
+    check(av.geometry.base_width == 256 && av.geometry.base_height == 240 &&
+          av.geometry.max_width == 256 && av.geometry.max_height == 240 &&
+          av.geometry.aspect_ratio > 1.33f && av.geometry.aspect_ratio < 1.34f &&
+          av.timing.fps > 60.09 && av.timing.fps < 60.11 && av.timing.sample_rate == 48000 &&
+          api.retro_get_region() == RETRO_REGION_NTSC, "NTSC geometry and sample timing");
+
+    struct retro_game_info malformed = {.data = "NES", .size = 3};
+    check(!api.retro_load_game(&malformed) && !api.retro_load_game(NULL) &&
+          !api.retro_load_game_special(0, &malformed, 1), "Malformed and unsupported content is rejected");
+    uint8_t state = 0;
+    check(api.retro_serialize_size() == 0 && !api.retro_serialize(&state, 1) &&
+          !api.retro_unserialize(&state, 1), "Save states are unsupported");
+    api.retro_cheat_reset();
+    api.retro_cheat_set(0, true, "123456");
+
+    uint64_t expected = run_format(&api, RETRO_PIXEL_FORMAT_XRGB8888, true);
+    check(run_format(&api, RETRO_PIXEL_FORMAT_RGB565, true) == expected,
+          "Pixel negotiation does not change the deterministic PCM stream");
+    check(run_format(&api, RETRO_PIXEL_FORMAT_0RGB1555, false) == expected,
+          "Fallback pixel and audio callback formats preserve the PCM stream");
+    api.retro_deinit();
+    api.retro_deinit();
+    close_library(module);
+    return EXIT_SUCCESS;
+}

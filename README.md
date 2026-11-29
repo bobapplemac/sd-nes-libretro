@@ -1,11 +1,10 @@
 # SD-NES-Libretro
 
-SD-NES-Libretro is a C17 port in development for the NTSC NES-CPU-07. The
-current native target contains the NROM cartridge loader and address
-mapping, bus resolution, SRAM, controllers, console reset and the
-RP2A03G processor, DMA and audio channels. To reproduce
-the reference replay and see the qualification status,
-read the [reference baseline](docs/reference-baseline.md).
+SD-NES-Libretro is a C17 NTSC NES-CPU-07 emulator derived from SD-NES-Turbo.
+The native engine and standard Libretro library support the qualified
+NROM-128 and NROM-256 iNES and NES 2.0 boards with horizontal or vertical
+mirroring. The [reference baseline](docs/reference-baseline.md) records
+Windows x64 qualification and remaining coverage.
 
 ## Build and test the native code
 
@@ -26,7 +25,10 @@ ctest --test-dir out/release --output-on-failure
 Use a separate build directory for `Debug` or for Debug with
 `-DSDNES_SANITIZE=ON`. When running the Windows sanitizer build, keep the
 LLVM-MinGW binaries on PATH for the sanitizer runtime. Native builds require
-no ROMs, reference checkouts or managed runtime.
+no ROMs, reference checkouts or managed runtime. The shared library is
+`sd_nes_libretro.dll` on Windows and `sd_nes_libretro.so` on Linux.
+The native CTests include a standalone host that opens this library and
+resolves its exported API at runtime.
 
 The optional full CPU vector test takes the native `cpu_vectors` executable
 and directory containing the pinned `nes6502/v1` JSON files. Use the exact Git
@@ -36,6 +38,7 @@ blob bytes. On Windows, disable CRLF conversion when checking out the corpus.
 python tests/run_cpu_vectors.py out/release/cpu_vectors.exe .deps/65x02/nes6502/v1
 ```
 
-The C cartridge code is derived from Andrew Moore's MIT-licensed SD-NES
-and SD-NES-Turbo. See [LICENSE](LICENSE) and the exact source references in
-the [baseline record](docs/reference-baseline.md).
+The sources derive from Andrew Moore's MIT-licensed SD-NES and SD-NES-Turbo.
+See [LICENSE](LICENSE) and the exact source references in the
+[baseline record](docs/reference-baseline.md). The Libretro adapter uses the
+official MIT-licensed [Libretro header](third_party/libretro/LICENSE).

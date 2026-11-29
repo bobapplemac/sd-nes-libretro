@@ -23,6 +23,7 @@ endif()
 
 add_library(sdnes_core STATIC
     src/core/apu.c
+    src/core/board.c
     src/core/bus.c
     src/core/cartridge.c
     src/core/controller.c
@@ -30,11 +31,29 @@ add_library(sdnes_core STATIC
     src/core/cpu_alu.c
     src/core/cpu_opcode.c
     src/core/dmc.c
+    src/core/ppu.c
+    src/core/ppu_background.c
+    src/core/ppu_port.c
+    src/core/ppu_sprites.c
     src/core/ram.c
     src/core/reset.c
     src/core/rp2a03.c)
 target_include_directories(sdnes_core PUBLIC src/core)
-set_target_properties(sdnes_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(sdnes_core PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+
+add_library(sdnes_av STATIC src/presentation/audio.c src/presentation/palette.c)
+target_include_directories(sdnes_av PUBLIC src/presentation)
+target_link_libraries(sdnes_av PUBLIC sdnes_core)
+target_compile_options(sdnes_av PRIVATE -ffp-contract=off)
+set_target_properties(sdnes_av PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+if(NOT WIN32)
+    target_link_libraries(sdnes_av PRIVATE m)
+endif()
+
+add_library(sd_nes_libretro SHARED src/libretro/core.c)
+target_include_directories(sd_nes_libretro SYSTEM PRIVATE third_party/libretro)
+target_link_libraries(sd_nes_libretro PRIVATE sdnes_av)
+set_target_properties(sd_nes_libretro PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -55,4 +74,15 @@ if(BUILD_TESTING)
     add_test(NAME dma_timing COMMAND dma_test)
     add_executable(cpu_vectors tests/cpu_vectors.c)
     target_link_libraries(cpu_vectors PRIVATE sdnes_core)
+    add_executable(board_probe tests/board_probe.c tests/nrom_fixture.c)
+    target_link_libraries(board_probe PRIVATE sdnes_core)
+    add_executable(rom_validation tests/rom_validation.c tests/nrom_fixture.c)
+    target_link_libraries(rom_validation PRIVATE sdnes_core)
+    add_executable(av_probe tests/av_probe.c tests/nrom_fixture.c)
+    target_link_libraries(av_probe PRIVATE sdnes_av)
+    add_executable(libretro_host tests/libretro_host.c)
+    target_include_directories(libretro_host SYSTEM PRIVATE third_party/libretro)
+    target_link_libraries(libretro_host PRIVATE ${CMAKE_DL_LIBS})
+    add_dependencies(libretro_host sd_nes_libretro)
+    add_test(NAME libretro_abi COMMAND libretro_host $<TARGET_FILE:sd_nes_libretro>)
 endif()

@@ -43,8 +43,7 @@ in a separate exported tree. At offset 0 the harness replayed the first
 unequal interval and found the changed controller shift register at
 transition 1,387,248, after the checkpoint at 1,376,256.
 
-These are reference comparisons. Native motherboard timing, Blargg,
-AccuracyCoin, deterministic A/V and game boot qualification remain pending.
+The native results are recorded below.
 External inputs to use are the SingleStepTests NES6502 vectors at
 `2f6980a2d95757486c7bee24355c360e40e2a224`, the Blargg mirror at
 `ee8e6b49277a47746bf2f3fb602f11b2b42b9e38`, and AccuracyCoin at
@@ -126,5 +125,94 @@ and abort behavior, M2 and write strobes, the internal `$4015` data path,
 513/514-cycle OAM transfers and the DMC halt/dummy/fetch sequence. All
 five native CTests pass in Debug, Release and ASan/UBSan. Clang static
 analysis reported no findings for the new source or tests.
-DMA overlap and reset behavior at motherboard level remain to be compared
-against the pinned references.
+The native board replay and fixtures below exercise these behaviors on
+the integrated scheduler.
+
+## Native NROM motherboard and presentation
+
+The scheduler follows Turbo's `src/SDNES.Core/Hardware/Motherboard.cs`.
+The PPU translates `Hardware/Ppu/Rp2C02G*.cs` and `DigitalPixel.cs`.
+Native display and PCM conversion follow `NtscDisplayPalette.cs`,
+`NtscAudioResampler.cs`, `NesAudioOutputFilter.cs` and `PcmWaveFile.cs`
+in Turbo's `src/SDNES.Presentation`. The reference's unresolved immediate
+OAM-row effects and analog-dependent behavior remain outside the qualified
+digital model. The qualified automatic pre-render handoff and earlier
+RP2A03G DMC abort window are retained.
+
+- Windows x64 Release matched both independently rebuilt reference
+  executables at 588 checkpoints across all four startup offsets. The
+  native comparison hashed the same CPU, PPU, APU, pixel and checkpoint
+  memory records. It locates the first differing record in the first
+  unequal checkpoint interval. The test-only native input fault surfaced
+  at transition 1,387,248.
+- AccuracyCoin passed **147/147 with zero skips** at transition
+  3,000,059,440. The 256-byte result page SHA-256 was
+  `124274efa1417246fe56520954158b0e833417009e37b6793e43ebe2890f0846`.
+- All eight pinned Blargg images returned `$00` over the observed CPU bus:
+  CLI latency at 11,467,164, NMI/BRK at 75,793,524, NMI/IRQ at 90,088,116,
+  IRQ/DMA at 50,777,532, branch IRQ delay at 275,918,076, RAM after reset at
+  133,923,924, registers after reset at 135,353,388, and APU frame timing
+  at 41,040,948. The effective `$4017` write age was ten CPU cycles before
+  and after warm reset.
+- Both independent A/V replays matched the native output at offsets 0, 2, 4,
+  and 6. The digital video stream contains frame, raster, timestamp, color
+  code and emphasis. The exact 48 kHz mono signed PCM WAV SHA-256 was
+  `a5540d03528ae8b42957744672d6cf039000cd03b10b8d810b11ec6d9a14da3b`
+  at every offset, including the RIFF header. This does not measure device
+  playback.
+- Native first nonuniform frames for the two original reference container
+  formats and the owner's prepared fixtures matched the reference intervals
+  and little-endian ARGB hashes.
+
+| Title | Frame and inclusive transitions | ARGB SHA-256 |
+| --- | --- | --- |
+| Donkey Kong | 5, 2,858,960–3,513,000 | `48b25f4ac922ff4004a4dfc4773d78295cd0bedc3cc15632cd4830ac79eb97f2` |
+| Super Mario Bros. | 33, 22,871,568–23,525,608 | `4ced559481f3aa0afc6eae883aa9e0ffe4834cde17196a6d80c25169428248b8` |
+
+The direct C suites cover the cartridge, data bus and controller, CPU cycles,
+APU, and DMA timing. The timed replay and diagnostic ROMs cover PPU raster,
+port effects, DMA arbitration, interrupts and rendering through production
+scheduling. Managed pin graphs, observation queues, workbench, and Avalonia
+widget tests have no corresponding native interfaces. The broader set of
+individual directed PPU and DMA assertions in the pinned managed test suite
+has not been translated case for case. Packed commercial captures and
+deterministic A/V were also verified under ASan/UBSan. Static analysis
+reported no findings for the integrated motherboard, PPU, A/V, Libretro
+adapter and ABI host.
+
+### Reproduce
+
+From PowerShell at the repository root, set `$build` to the desired native
+output directory and use the local, hash-pinned fixture paths.
+
+```powershell
+$build = 'out/clang-Release'
+./tests/Replay-References.ps1 -VerifyFaultDetection -AudioVideo
+$reference = 'out/reference-replay'
+python tests/compare_board.py "$build/board_probe.exe" --verify-fault `
+    --canonical "$reference/canonical-build/bin/Differential/release/SDNES.Core.Tests.dll" `
+    --turbo "$reference/turbo-build/bin/Differential/release/SDNES.Core.Tests.dll"
+python tests/run_rom_validation.py "$build/rom_validation.exe" `
+    --blargg .deps/validation/blargg --accuracy-coin .deps/validation/AccuracyCoin.nes
+python tests/compare_av.py "$build/av_probe.exe" --canonical "$reference/canonical-av.txt" `
+    --turbo "$reference/turbo-av.txt" --reference-roms ../sd-nes/roms --prepared-roms roms
+```
+
+## Standard Libretro ABI
+
+The untouched MIT header is from libretro-common commit
+`ae22debd425c33fe355ac2e51d9a140d7e8b3fa6`. Its SHA-256 is
+`469b0fbe2919ca9f5372b48a94ff8af51f70ee00c364798ec70670ecf6b7f9da`.
+Only the 25 standard API functions are exported by the Windows DLL.
+
+The independent host passed all six CTests on Debug, Release and ASan/UBSan.
+It exercised owned in-memory loads, malformed input, warm reset, both
+joypads, frame and poll cadence, software pixel formats XRGB8888, RGB565
+and 0RGB1555, and deterministic PCM via both callback forms. The core polls
+once and holds both snapshots for a frame, while OUT0 and reads retain the
+hardware timing. The callback receives 256×240 visible pixels with a 4:3
+display aspect. The nominal NTSC frame rate averages full and shortened
+rendered frames, and the test checks the sample counts across 180 frames
+for each format. The mono DAC mix is presented as identical stereo channels
+at 48 kHz. No NROM save RAM, special loading, save states or cheats are
+advertised. Bulky test observation is compiled into separate executables.
