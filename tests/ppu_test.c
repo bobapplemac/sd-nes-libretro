@@ -249,6 +249,77 @@ static void check_final_dummy_fetch(bool odd_frame)
           "The first pixel follows the exact odd or even frame boundary");
 }
 
+static void start_warm(SdnesPpu *ppu)
+{
+    start(ppu, 0);
+    advance_dots(ppu, 261u * 341u + 1u, 0);
+}
+
+static void check_background_reload(unsigned int disable_after_dot, uint16_t expected_high)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    advance_dots(&ppu, 341u - ppu.dot, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, disable_after_dot - 1u, 0);
+    write_register(&ppu, 1, 0);
+    advance_dots(&ppu, 1, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 9u - ppu.dot, 0);
+    check(ppu.dot == 9 && ppu.background.pattern_low == 0 &&
+          ppu.background.pattern_high == expected_high,
+          "The tile reload depends on the rendering state of the preceding dot");
+    advance_dots(&ppu, 1, 0);
+    check(ppu.background.pattern_high == (((unsigned int)expected_high << 1) | 1u),
+          "Between reloads the high plane shifts in a one");
+}
+
+static void check_rendering_write(void)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    address(&ppu, 0x21a5);
+    advance_dots(&ppu, 8u - ppu.dot, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 1, 0);
+    check(ppu.memory_strobes.latch_address && ppu.current_access.address == 0x21a5,
+          "The renderer latches the address before the CPU $2007 write");
+
+    write_register(&ppu, 7, 0xc7);
+    advance_dots(&ppu, 1, 0);
+    check(ppu.memory_strobes.write && ppu.current_access.address == 0x21a5 &&
+          sdnes_ppu_publish_memory(&ppu) == 0xa5,
+          "The rendering-time $2007 write drives the low address byte on AD");
+}
+
+static void check_scroll_copy(unsigned int write_dot, uint16_t expected)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    address(&ppu, 0x21a5);
+    advance_dots(&ppu, 252u - ppu.dot, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, write_dot - 252u, 0);
+    address(&ppu, 0x260f);
+    check(ppu.v == expected && ppu.t == expected,
+          "The delayed $2006 copy merges with the coincident rendering scroll clock");
+}
+
+static void check_blanked_color(void)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    address(&ppu, 0x3f05);
+    write_register(&ppu, 7, 0x2d);
+    advance_dots(&ppu, 1, 0);
+    address(&ppu, 0x3f05);
+    write_register(&ppu, 1, 0xa1);
+    advance_dots(&ppu, 342u - ppu.dot, 0);
+    check(ppu.pixel_valid && ppu.pixel.x == 0 && ppu.pixel.y == 0 &&
+          ppu.pixel.color == 0x20 && ppu.pixel.emphasis == 5,
+          "Forced blanking selects the palette address with grayscale and emphasis");
+}
+
 static void rendering_oam_write(SdnesPpu *ppu, uint8_t address_value, uint8_t next_address)
 {
     write_register(ppu, 3, address_value);
@@ -301,5 +372,12 @@ int main(void)
     check_terminal_scroll(true);
     check_final_dummy_fetch(false);
     check_final_dummy_fetch(true);
+    check_background_reload(6, 0);
+    check_background_reload(7, 0x007f);
+    check_background_reload(8, 0x007f);
+    check_rendering_write();
+    check_scroll_copy(253, 0x2206);
+    check_scroll_copy(254, 0x240f);
+    check_blanked_color();
     return EXIT_SUCCESS;
 }
