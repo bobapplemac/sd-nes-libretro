@@ -71,6 +71,11 @@ Desktop Runtime 10.0.12 and zlib-licensed SDL3 3.4.20.
 | PPU startup, register and memory timing, rendering and sprite behavior | `ppu_timing` checks startup and VBL races at four offsets, PPUCTRL timing, open bus decay, `$2007` refill and rendering writes, warm reset, odd/even dummy fetches, terminal Y clock, delayed scroll copies, background reloads, and forced-blank palette output. Directed sprite cases cover OAM writes, alternating evaluation, overflow, tall flipped fetches, clipping, priority, and held-status sprite zero timing. AccuracyCoin and timed A/V tests cover other rendering and sprite cases. |
 | Physical pin graphs, observation queues, workbench and Avalonia frontend | The port exposes a standard Libretro ABI with independent host and WinForms tests. The reference keeps its physical pins and frontend tests. |
 
+The native sprite suite also covers partially copied sprites, secondary OAM
+address retention and evaluation reset, the pre-render row handoff, and
+sprite patterns and countdowns interrupted by blanking. The handoff tests
+pin the reference model's outcomes under the documented OAM uncertainties.
+
 The mapper comparisons include both IRQ behaviors in independent fixtures,
 timed cartridge IRQ and A12 observations, and battery-backed storage
 through the actual shared library.

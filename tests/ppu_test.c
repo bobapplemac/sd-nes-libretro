@@ -389,15 +389,9 @@ static void write_palette(SdnesPpu *ppu, uint16_t location, uint8_t data)
     advance_dots(ppu, 1, 0);
 }
 
-static void check_sprite_pixel(uint8_t x, uint8_t attributes, uint8_t mask,
-                               uint8_t color, bool hit, bool overlap)
+static void start_sprite_fixture(SdnesPpu *ppu, uint8_t x, uint8_t attributes, uint8_t mask, bool overlap)
 {
-    SdnesPpu ppu;
-    uint8_t chr[8192] = {0};
-    memset(chr, 0xff, 8); /* Opaque background tile zero. */
-    chr[0x10] = 0x80;
-    start_warm(&ppu);
-
+    start_warm(ppu);
     uint8_t oam[256];
     memset(oam, 0xff, sizeof oam);
     oam[0] = 0;
@@ -410,14 +404,24 @@ static void check_sprite_pixel(uint8_t x, uint8_t attributes, uint8_t mask,
         oam[6] = 1;
         oam[7] = x;
     }
-    load_primary_oam(&ppu, oam);
-    write_palette(&ppu, 0x3f00, 0x0f);
-    write_palette(&ppu, 0x3f01, 0x11);
-    write_palette(&ppu, 0x3f11, 0x25);
-    write_palette(&ppu, 0x3f15, 0x35);
-    write_register(&ppu, 5, 0);
-    write_register(&ppu, 5, 0);
-    write_register(&ppu, 1, mask);
+    load_primary_oam(ppu, oam);
+    write_palette(ppu, 0x3f00, 0x0f);
+    write_palette(ppu, 0x3f01, 0x11);
+    write_palette(ppu, 0x3f11, 0x25);
+    write_palette(ppu, 0x3f15, 0x35);
+    write_register(ppu, 5, 0);
+    write_register(ppu, 5, 0);
+    write_register(ppu, 1, mask);
+}
+
+static void check_sprite_pixel(uint8_t x, uint8_t attributes, uint8_t mask,
+                               uint8_t color, bool hit, bool overlap)
+{
+    SdnesPpu ppu;
+    uint8_t chr[8192] = {0};
+    memset(chr, 0xff, 8); /* Opaque background tile zero. */
+    chr[0x10] = 0x80;
+    start_sprite_fixture(&ppu, x, attributes, mask, overlap);
     advance_sprite_dots(&ppu, 683u - ppu.dot + x, chr);
     check(ppu.pixel_valid && ppu.pixel.x == x && ppu.pixel.y == 1 &&
           ppu.pixel.color == color && ppu.pixel.emphasis == 0,
@@ -498,6 +502,246 @@ static void check_oam_evaluation(void)
     check((read_register(&ppu, 2) & 0x20) == 0, "Warm reset clears sprite overflow");
 }
 
+static void start_eight_sprites(SdnesPpu *ppu)
+{
+    uint8_t oam[256] = {0};
+    for (unsigned int sprite = 0; sprite < 64; ++sprite) {
+        oam[sprite * 4u] = sprite < 8 ? (uint8_t)(sprite + 1u) : UINT8_MAX;
+        oam[sprite * 4u + 3u] = (uint8_t)(0x80u + sprite);
+    }
+    start_warm(ppu);
+    load_primary_oam(ppu, oam);
+    write_register(ppu, 1, 0x18);
+}
+
+static void check_secondary_address_retention(unsigned int blank_after_dot, uint8_t initial_oam_read)
+{
+    SdnesPpu ppu;
+    start_eight_sprites(&ppu);
+    advance_dots(&ppu, 9u * 341u - ppu.dot + blank_after_dot, 0);
+    check(ppu.scanline == 8 && ppu.dot == blank_after_dot && read_register(&ppu, 4) == initial_oam_read,
+          "The OAM read before blanking reflects the selected secondary address");
+    write_register(&ppu, 1, 0);
+    advance_dots(&ppu, 18, 0);
+    write_register(&ppu, 1, 0x18);
+    advance_dots(&ppu, 324u - ppu.dot, 0);
+    check(ppu.secondary_oam[24] == 7 && read_register(&ppu, 4) == 7,
+          "Forced blanking preserves the secondary address for resumed fetches");
+}
+
+static void check_secondary_full(bool blank_reset)
+{
+    SdnesPpu ppu;
+    start_eight_sprites(&ppu);
+    advance_dots(&ppu, 9u * 341u - ppu.dot + 254u, 0);
+    if (blank_reset) {
+        write_register(&ppu, 1, 0);
+        advance_dots(&ppu, 2, 0);
+        write_register(&ppu, 1, 0x18);
+    }
+    advance_dots(&ppu, 260u - ppu.dot, 0);
+    check(ppu.scanline == 8 && ppu.dot == 260 && read_register(&ppu, 4) == (blank_reset ? 1 : 0x80),
+          "A full secondary buffer blocks fetch increments until the evaluation reset");
+}
+
+static void check_frozen_sprite_y(void)
+{
+    SdnesPpu ppu;
+    start_eight_sprites(&ppu);
+    advance_dots(&ppu, 9u * 341u - ppu.dot + 254u, 0);
+    write_register(&ppu, 1, 0);
+    advance_dots(&ppu, 1, 0);
+    write_register(&ppu, 3, 3);
+    advance_dots(&ppu, 1, 0);
+    check(ppu.oam_read_latch == 0x80 && ppu.secondary_oam[0] == 1,
+          "The retained secondary byte differs from the primary latch");
+    write_register(&ppu, 1, 0x18);
+    advance_dots(&ppu, 5, 0);
+    check(ppu.scanline == 8 && ppu.dot == 261 && ppu.memory_strobes.latch_address &&
+          ppu.current_access.address == 0x0017, "The frozen secondary Y determines the fetch row after blanking");
+}
+
+static void check_sprite_countdown(unsigned int disable_dot, int expected_pixel)
+{
+    SdnesPpu ppu;
+    uint8_t chr[8192] = {[0x10] = 0x80};
+    start_sprite_fixture(&ppu, 128, 0, 0x1e, false);
+    advance_sprite_dots(&ppu, 341u - ppu.dot + disable_dot, chr);
+    write_register(&ppu, 1, 0);
+    advance_sprite_dots(&ppu, 341u - disable_dot + 16u, chr);
+    check(ppu.scanline == 1 && ppu.dot == 16 && !ppu.rendering_enabled,
+          "Forced blanking reaches the early visible dots on the next line");
+    write_register(&ppu, 1, 0x1e);
+    int first_pixel = -1;
+    for (unsigned int i = 16; i < 255; ++i) {
+        advance_sprite_dots(&ppu, 1, chr);
+        if (ppu.pixel_valid && ppu.pixel.color == 0x25) {
+            first_pixel = ppu.pixel.x;
+            break;
+        }
+    }
+    check(first_pixel == expected_pixel, "The dot 339 sprite countdown request survives forced blanking");
+}
+
+static void check_sprite_fetch_abort(bool abort_fetch)
+{
+    SdnesPpu ppu;
+    uint8_t chr[8192] = {[0x10] = 0xc0};
+    start_sprite_fixture(&ppu, 255, 0, 0x14, false);
+    advance_sprite_dots(&ppu, 341u - ppu.dot + 341u + 256u, chr);
+    check(ppu.scanline == 1 && ppu.dot == 256 && ppu.pixel_valid && ppu.pixel.color == 0x25,
+          "The sprite is visible at the last dot of its first line");
+    advance_sprite_dots(&ppu, 1, chr);
+    check(ppu.dot == 257 && ppu.memory_strobes.latch_address, "The next sprite fetch has started");
+    if (abort_fetch)
+        write_register(&ppu, 1, 0);
+    advance_sprite_dots(&ppu, 338u - 257u, chr);
+    if (abort_fetch)
+        write_register(&ppu, 1, 0x14);
+    advance_sprite_dots(&ppu, 4, chr);
+    check(ppu.scanline == 2 && ppu.dot == 1 && ppu.pixel_valid && ppu.pixel.x == 0 &&
+          ppu.pixel.color == (abort_fetch ? 0x25 : 0x0f),
+          "Aborting the sprite fetch preserves the unshifted pixel for the next line");
+}
+
+static void check_pre_render_oam_handoff(unsigned int blank_after_dot, unsigned int destination_row)
+{
+    static const uint8_t primary_row[] = {0xa5, 0xb1, 0xe3, 0x55, 0xd7, 0xc2, 0x60, 0x64};
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    for (unsigned int sprite = 0; sprite < 64; ++sprite) {
+        write_register(&ppu, 3, (uint8_t)(sprite * 4u));
+        write_register(&ppu, 4, sprite == 1 ? 0 : UINT8_MAX);
+    }
+    write_register(&ppu, 3, 0x10);
+    for (unsigned int i = 0; i < sizeof primary_row; ++i)
+        write_register(&ppu, 4, primary_row[i]);
+    write_register(&ppu, 3, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 341u - ppu.dot + blank_after_dot, 0);
+    write_register(&ppu, 1, 0);
+    advance_dots(&ppu, 241u * 341u + 2u - blank_after_dot, 0);
+    check(ppu.scanline == 241 && ppu.dot == 2, "Select the source OAM row in vertical blank");
+    write_register(&ppu, 3, 0x13);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, (261u - 241u) * 341u - 3u, 0);
+    unsigned int destination = destination_row * 8u;
+    check(ppu.scanline == 260 && ppu.dot == 340 && ppu.primary_oam[destination] == 0xff,
+          "The destination row remains intact through the last blanking dot");
+    uint8_t secondary_byte = ppu.secondary_oam[2];
+    advance_dots(&ppu, 1, 0);
+    check(ppu.scanline == 261 && ppu.dot == 0 &&
+          memcmp(ppu.primary_oam + destination, primary_row, sizeof primary_row) == 0 &&
+          memcmp(ppu.primary_oam + 0x10, primary_row, sizeof primary_row) == 0,
+          "The pre-render handoff copies an intact primary row to the retained destination");
+    check(ppu.secondary_oam[destination_row] == secondary_byte,
+          "The secondary write at the handoff uses the retained byte");
+}
+
+static void check_stale_pre_render_sprite(void)
+{
+    SdnesPpu ppu;
+    uint8_t oam[256];
+    memset(oam, 0xff, sizeof oam);
+    oam[0] = 239;
+    oam[1] = 1;
+    oam[2] = 0;
+    oam[3] = 8;
+    start_warm(&ppu);
+    load_primary_oam(&ppu, oam);
+    write_register(&ppu, 1, 0x14);
+    advance_dots(&ppu, 341u - ppu.dot + 261u * 341u + 261u, 0);
+    check(ppu.scanline == 261 && ppu.dot == 261 && ppu.secondary_oam[0] == 239 &&
+          ppu.secondary_oam[1] == 1 && ppu.secondary_oam[3] == 8,
+          "The last visible scanline leaves its sprite in secondary OAM");
+    check(ppu.memory_strobes.latch_address && ppu.current_access.address == 0x0ff0,
+          "The modeled pre-render slot suppresses the stale tile and selects the dummy pattern");
+    advance_dots(&ppu, 2, 0);
+    check(ppu.memory_strobes.latch_address && ppu.current_access.address == 0x0ff8,
+          "The dummy pattern retains its high-plane fetch");
+}
+
+static void check_partial_sprite_copy(unsigned int blank_dot, uint8_t blank_address,
+                                      uint8_t blank_tile, uint8_t resumed_tile)
+{
+    static const uint8_t sprite_bytes[] = {0, 0x35, 0xe3, 0x7a, 0xff};
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    write_register(&ppu, 3, 0);
+    for (unsigned int i = 0; i < sizeof sprite_bytes; ++i)
+        write_register(&ppu, 4, sprite_bytes[i]);
+    write_register(&ppu, 3, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 341u - ppu.dot + blank_dot, 0);
+    check(ppu.scanline == 0 && ppu.dot == blank_dot && ppu.oam_address == 1,
+          "The partial copy is on the tile byte when blanking begins");
+    write_register(&ppu, 1, 0);
+    advance_dots(&ppu, 72u - ppu.dot, 0);
+    check(ppu.oam_address == blank_address && ppu.secondary_oam[0] == 0 && ppu.secondary_oam[1] == blank_tile,
+          "An in-flight even write may finish after blanking begins");
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, blank_dot == 66 ? 6u : 4u, 0);
+    const uint8_t expected[] = {0, resumed_tile, 0x7a, 0xff};
+    check(memcmp(ppu.secondary_oam, expected, sizeof expected) == 0 && ppu.oam_address == 4,
+          "Resuming rendering copies the remaining bytes at the retained addresses");
+}
+
+static void check_evaluation_wrap(void)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    for (unsigned int sprite = 0; sprite < 64; ++sprite) {
+        write_register(&ppu, 3, (uint8_t)(sprite * 4u));
+        write_register(&ppu, 4, sprite < 2 ? 0 : 0xe3);
+    }
+    write_register(&ppu, 3, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 341u - ppu.dot + 205u, 0);
+    check(ppu.scanline == 0 && ppu.dot == 205 && ppu.secondary_oam[8] == 0xe3,
+          "The last rejected Y remains in secondary OAM after evaluation wraps");
+    for (unsigned int i = 0; i < 4; ++i) {
+        check(read_register(&ppu, 4) == ((i & 1u) != 0 ? 0xe3 : 0),
+              "OAMDATA alternates between primary and retained secondary bytes");
+        advance_dots(&ppu, 1, 0);
+    }
+    check(ppu.secondary_oam[8] == 0xe3, "The alternating reads leave secondary OAM intact");
+}
+
+static void check_rejected_misaligned_candidate(void)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    write_register(&ppu, 3, 1);
+    write_register(&ppu, 4, 0x80);
+    write_register(&ppu, 3, 4);
+    write_register(&ppu, 4, 0x20);
+    write_register(&ppu, 4, 0x40);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 341u - ppu.dot + 64u, 0);
+    write_register(&ppu, 3, 1);
+    advance_dots(&ppu, 1, 0);
+    check(ppu.scanline == 0 && ppu.dot == 65 && read_register(&ppu, 4) == 0x80,
+          "Evaluation starts from the programmed byte even when misaligned");
+    advance_dots(&ppu, 1, 0);
+    check(ppu.oam_address == 4, "Rejecting the candidate realigns the next address");
+    advance_dots(&ppu, 1, 0);
+    check(read_register(&ppu, 4) == 0x20, "The next comparison reads the realigned Y byte");
+}
+
+static void check_copied_misaligned_candidate(uint8_t x, uint8_t expected_address)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    write_register(&ppu, 3, 4);
+    write_register(&ppu, 4, x);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 341u - ppu.dot + 64u, 0);
+    write_register(&ppu, 3, 1);
+    advance_dots(&ppu, 8, 0);
+    check(ppu.scanline == 0 && ppu.dot == 72 && ppu.secondary_oam[3] == x &&
+          ppu.oam_address == expected_address, "The final copied byte qualifies whether the next address realigns");
+}
+
 int main(void)
 {
     for (unsigned int offset = 0; offset <= 6; offset += 2) {
@@ -527,5 +771,25 @@ int main(void)
     check_sprite_pixel(8, 0x20, 0x1e, 0x11, true, true);
     check_flipped_tall_sprite();
     check_oam_evaluation();
+    check_secondary_address_retention(267, 0);
+    check_secondary_address_retention(268, 0x81);
+    check_secondary_full(false);
+    check_secondary_full(true);
+    check_frozen_sprite_y();
+    check_sprite_countdown(338, 16);
+    check_sprite_countdown(340, 128);
+    check_sprite_fetch_abort(false);
+    check_sprite_fetch_abort(true);
+    check_pre_render_oam_handoff(8, 4);
+    check_pre_render_oam_handoff(88, 4);
+    check_pre_render_oam_handoff(263, 3);
+    check_pre_render_oam_handoff(323, 0);
+    check_stale_pre_render_sprite();
+    check_partial_sprite_copy(66, 2, 0xff, 0xe3);
+    check_partial_sprite_copy(67, 3, 0x35, 0x35);
+    check_evaluation_wrap();
+    check_rejected_misaligned_candidate();
+    check_copied_misaligned_candidate(0, 5);
+    check_copied_misaligned_candidate(0x40, 4);
     return EXIT_SUCCESS;
 }
