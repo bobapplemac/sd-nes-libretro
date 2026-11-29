@@ -81,3 +81,13 @@ Release `-O3 -flto=thin`, LLD, and `-fsanitize=address,undefined` in the
 sanitizer configuration. The tests cover NROM-128/256, both mirroring
 patterns, iNES and NES 2.0, ownership, malformed sizes and selected
 unsupported features.
+
+The C bus, SRAM, controller and reset components translate
+`DataBus8.cs`, `Ram.cs`, `StandardController.cs` and `ConsoleReset.cs` in
+Turbo's `src/SDNES.Core/Hardware`. The native component tests passed the
+same Windows build matrix. Clang static analysis reported no findings for
+these components or the cartridge loader. The tests cover the settled
+closing sample, partial bus retention, qualified NROM and controller
+contention, active-low controller shift and live load, SRAM write-window
+ordering and one-cycle reset. CPU- and PPU-driven integration cases from
+the inherited tests still require the native motherboard.

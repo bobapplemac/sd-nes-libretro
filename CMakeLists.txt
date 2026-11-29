@@ -21,7 +21,12 @@ if(SDNES_SANITIZE)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_library(sdnes_core STATIC src/core/cartridge.c)
+add_library(sdnes_core STATIC
+    src/core/bus.c
+    src/core/cartridge.c
+    src/core/controller.c
+    src/core/ram.c
+    src/core/reset.c)
 target_include_directories(sdnes_core PUBLIC src/core)
 set_target_properties(sdnes_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -30,4 +35,7 @@ if(BUILD_TESTING)
     add_executable(cartridge_test tests/cartridge_test.c)
     target_link_libraries(cartridge_test PRIVATE sdnes_core)
     add_test(NAME cartridge COMMAND cartridge_test)
+    add_executable(board_parts_test tests/board_parts_test.c)
+    target_link_libraries(board_parts_test PRIVATE sdnes_core)
+    add_test(NAME board_parts COMMAND board_parts_test)
 endif()
