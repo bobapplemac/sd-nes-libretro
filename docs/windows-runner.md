@@ -72,6 +72,28 @@ was also built outside the repository and its DLL was exercised by the
 standalone Libretro host. The paced game session above used the qualified
 NROM development package.
 
+The final package was also tested with its actual WinForms form kept
+hidden. The test delivered a synthetic Enter press and release before
+the next frame, verified that the guest read Start, and checked that
+both switching games and the form's close handler saved the guest's
+byte to disk. This exercises the WinForms handlers and the standard
+Libretro input callbacks. The foreground Windows keyboard path remains
+unverified in gameplay.
+
+To run those checks, build the test project in its own artifact
+directory and copy the package's two native DLLs beside the test DLL.
+The test creates authored ROMs and disposable saves under a fresh directory.
+
+```powershell
+dotnet build tests/RunnerMedia/RunnerMedia.csproj -c Release --artifacts-path out/runner-test
+$test = 'out/runner-test/bin/RunnerMedia/release'
+$package = (Resolve-Path dist/win-x64).Path
+Copy-Item -LiteralPath "$package/SDL3.dll","$package/sd_nes_libretro.dll" -Destination $test
+$data = Join-Path (Resolve-Path out/runner-test).Path ([Guid]::NewGuid().ToString('N'))
+$env:SDL_AUDIODRIVER = 'dummy'
+dotnet "$test/RunnerMedia.dll" $data $package
+```
+
 For a repeatable local playback report, set `SDNES_PLAYBACK_REPORT` to an
 output JSON path and `SDNES_PLAYBACK_SECONDS` to an optional observation
 duration. Run the packaged EXE with a ROM path. `SDNES_RUNNER_DATA` selects
@@ -91,9 +113,18 @@ The console rate is 42.95 million transitions/s.
 | Rendering and pulse audio | 95.91 (93.24–95.95) | 86.46 (85.98–88.25) | 3.97 s / 4.44 s |
 | Same with controller polling | 89.89 (87.31–91.41) | 81.28 (79.81–83.45) | 4.25 s / 4.72 s |
 
-The C medians correspond to 223% and 209% of nominal board speed. These
-figures measure simulated time advanced by the headless board. The WinForms
-playback measurements above include frame conversion and host delivery.
+The C medians correspond to 223% and 209% of nominal board speed. The
+table above records the NROM-only development build. A second comparison
+used the same workloads and pinned Turbo revision after MMC1 and MMC3.
+
+| Workload | Final C median (range), Mtransitions/s | Turbo median (range), Mtransitions/s | C / Turbo thread CPU, median |
+| --- | ---: | ---: | ---: |
+| Rendering and pulse audio | 88.14 (87.89–88.97) | 88.42 (86.00–92.34) | 4.34 s / 4.33 s |
+| Same with controller polling | 79.74 (77.95–82.83) | 83.03 (81.28–83.56) | 4.81 s / 4.66 s |
+
+The final native medians represent 205% and 186% of nominal board speed.
+These comparisons measure simulated time advanced by the headless board.
+The paced WinForms run includes frame conversion and host delivery.
 
 ```powershell
 cmake -S . -B out/release -DSDNES_BUILD_BENCHMARKS=ON

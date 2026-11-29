@@ -26,8 +26,10 @@ replacement.Press(GamepadButton.East);
 WaitFor(() => gamepads.Read(0, standard) == 2 && gamepads.Read(1, standard) == 0x80,
     "Hotplugged gamepad did not fill the first port.");
 Console.WriteLine("SDL3 virtual gamepads passed both ports, remapping, disconnect, and hotplug.");
-if (args.Length == 1)
+if (args.Length >= 1)
     CheckBattery(args[0]);
+if (args.Length == 2)
+    PackagedFormTest.Run(args[1], args[0]);
 
 static void CheckBattery(string directory)
 {

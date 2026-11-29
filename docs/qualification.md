@@ -51,12 +51,29 @@ Desktop Runtime 10.0.12 and zlib-licensed SDL3 3.4.20.
   affected case and a full one-worker run passed.
 - The native build passed 2,560,000 CPU vectors, eight inherited Blargg
   timing ROMs, six mapper IRQ ROMs and four independent Holy Mapperel
-  board tests. The actual shared-library tests exercise formats, timing,
-  audio delivery, input, content validation, reset and SRAM. Native
-  development uses strict Clang diagnostics and ASan/UBSan.
+  board tests. All seven CTests passed in Debug, Release and ASan/UBSan.
+  The CPU vectors and both independent mapper fixture suites also passed
+  under sanitizers. The actual shared-library tests exercise formats,
+  timing, audio delivery, input, content validation, reset and SRAM.
+  Clang static analysis reported zero findings for the changed core.
 - The [Windows runner record](windows-runner.md) contains the packaging
   and input instructions, battery save test, same-host warmed benchmark,
   cold startup, and sustained playback measurements.
+
+## Inherited behavioral coverage
+
+| Reference coverage | Native evidence |
+| --- | --- |
+| CPU instructions, cycle pin order, interrupt entry, reset | `cpu_vectors`, `cpu_cycles`, eight timed Blargg ROMs and the normalized CPU records. |
+| Resolved data bus, WRAM/CIRAM writes, cartridge drive and controller contention | `board_parts`, `cartridge`, actual CPU/PPU transactions in the differential probe and the AccuracyCoin memory and controller categories. |
+| APU oscillator, envelopes, length, frame IRQ and DMA reader | `apu_timing`, APU reset and interrupt fixtures, and the timed APU level and exact PCM comparisons. |
+| OAM DMA alignment and pairs, consecutive page writes, DMC halt and contention, reset while a PUT is pending | `dma_timing` directly checks retried addresses, all OAM bytes and reset outcomes. AccuracyCoin, Blargg IRQ/DMA and the transfer replay cover additional arbitration and bus cases. |
+| PPU startup, register and memory timing, rendering and sprite behavior | `ppu_timing` checks startup and VBL races at four offsets, PPUCTRL timing, open bus decay, `$2007` refill, warm reset, odd/even dummy fetches, terminal Y clock and OAM writes. AccuracyCoin and timed A/V tests cover other rendering and sprite cases. |
+| Physical pin graphs, observation queues, workbench and Avalonia frontend | The port exposes a standard Libretro ABI with independent host and WinForms tests. The reference keeps its physical pins and frontend tests. |
+
+The mapper comparisons include both IRQ behaviors in independent fixtures,
+timed cartridge IRQ and A12 observations, and battery-backed storage
+through the actual shared library.
 
 ## Owner review
 
@@ -69,9 +86,10 @@ Desktop Runtime 10.0.12 and zlib-licensed SDL3 3.4.20.
   observation, workbench and frontend tests concern reference-only
   interfaces.
 - The Windows runner's test used virtual gamepads because no physical
-  pad was connected. Follow-up game input and file-picker completion
-  were interrupted when the interactive session ended. Headless tests
-  covered standard input callbacks, game changes and save persistence.
+  pad was connected. A hidden test of the packaged form verified a
+  synthetic Start key tap, game changes, and saving during close.
+  Foreground game input and file-picker completion await a desktop
+  session because the interactive checks were stopped.
   Playback instrumentation measured submissions, paints and queue
   occupancy. Physical presentation and audible output were unmeasured.
 - Library save states, other mappers, mapper 66, additional peripherals,
