@@ -136,7 +136,8 @@ static void check_internal_status(void)
           "Undefined external read is reported before core or DMA advances");
 }
 
-static SdnesCartridge *start_board(SdnesBoard *board, const uint8_t *program, size_t length)
+static SdnesCartridge *load_board(SdnesBoard *board, const uint8_t *program, size_t length,
+                                 int sample_at_c016)
 {
     enum { HEADER = 16, PRG = 16384, CHR = 8192 };
     uint8_t image[HEADER + PRG + CHR] = {0x4e, 0x45, 0x53, 0x1a, 1, 1};
@@ -145,12 +146,21 @@ static SdnesCartridge *start_board(SdnesBoard *board, const uint8_t *program, si
     memcpy(prg, program, length);
     for (unsigned int byte = 0; byte < 256; ++byte)
         prg[0x200u + byte] = (uint8_t)(byte ^ 0x5au);
+    if (sample_at_c016 != SDNES_BUS_RELEASED) {
+        check(length <= 0x16, "The sample must follow the test program");
+        prg[0x16] = (uint8_t)sample_at_c016;
+    }
     prg[0x3ffc] = 0;
     prg[0x3ffd] = 0x80;
     SdnesCartridge *cartridge = NULL;
     check(sdnes_cartridge_load(image, sizeof image, &cartridge) == SDNES_CARTRIDGE_OK &&
           sdnes_board_power(board, cartridge, 0, true), "Power on the independent NROM DMA fixture");
     return cartridge;
+}
+
+static SdnesCartridge *start_board(SdnesBoard *board, const uint8_t *program, size_t length)
+{
+    return load_board(board, program, length, SDNES_BUS_RELEASED);
 }
 
 static void step_board(SdnesBoard *board)
@@ -166,7 +176,9 @@ static void find_bus_data(SdnesBoard *board, uint16_t address, bool read)
             board->cpu.external_address == address && board->cpu.external_read == read)
             return;
     }
-    check(false, "CPU did not reach the selected DMA bus address");
+    fprintf(stderr, "CPU did not reach $%04x (%s) in the DMA fixture\n",
+            (unsigned int)address, read ? "read" : "write");
+    exit(EXIT_FAILURE);
 }
 
 static void close_board_cycle(SdnesBoard *board)
@@ -274,6 +286,96 @@ static void check_oam_tail(unsigned int first_offset, bool dmc_before_last_put)
     sdnes_cartridge_free(cartridge);
 }
 
+static void set_held_read(SdnesBoard *board, uint16_t address)
+{
+    sdnes_cpu_fetch_at(&board->cpu.cpu, address);
+    sdnes_bus_set_chip(&board->cpu_data, sdnes_rp2a03_publish_cycle(&board->cpu, board->reset.released));
+}
+
+static void check_wram_overlap(uint8_t bit_five)
+{
+    const uint8_t program[] = {
+        0xa9, 0x04, 0x8d, 0x15, 0x40,    /* Enable triangle length. */
+        0xa9, 0x18, 0x8d, 0x0b, 0x40,    /* Load triangle length. */
+        0xa9, bit_five, 0x8d, 0x15, 0x02, /* Set D5 in the $0215 source byte. */
+        0xa9, 0xff, 0x8d, 0x16, 0x02,    /* Set the $0216 source byte. */
+        0xa9, 0x02, 0x8d, 0x14, 0x40, 0xea
+    };
+    SdnesBoard board;
+    SdnesCartridge *cartridge = start_board(&board, program, sizeof program);
+    find_bus_data(&board, 0x4014, false);
+    close_board_cycle(&board);
+    check(board.cpu.bus_owner == RP2A03_HELD_CORE_READ, "OAM halts the CPU before reading the source page");
+    set_held_read(&board, 0x4000);
+
+    find_bus_data(&board, 0x0215, true);
+    check(board.cpu.controller_read_port == 0 && (board.cpu.internal_data & 0x20u) == 0 &&
+          board.cpu_data.sample.driven == UINT8_MAX && (board.cpu_data.sample.value & 0x20u) == bit_five,
+          "A held APU status read observes WRAM D5 on the external bus");
+    close_board_cycle(&board);
+    check(board.cpu.bus_owner == RP2A03_OAM_WRITE, "OAM schedules the APU status byte on PUT");
+    close_board_cycle(&board);
+    check(board.ppu.primary_oam[0x15] == (0x04u | bit_five), "The OAM copy combines triangle status and WRAM D5");
+
+    find_bus_data(&board, 0x0216, true);
+    SdnesBusSample bus = board.cpu_data.sample;
+    check(board.cpu.controller_read_port == 1 && bus.driven == UINT8_MAX && bus.known == UINT8_MAX &&
+          bus.conflict == 0x1f && bus.value == 0xe0, "The WRAM and controller overlap resolves all five low lines");
+    close_board_cycle(&board);
+    check(board.cpu.controller_read_port == 0 && board.cpu.bus_owner == RP2A03_OAM_WRITE,
+          "The controller read ends when the OAM write starts");
+    close_board_cycle(&board);
+    check(board.ppu.primary_oam[0x16] == 0xe0, "OAM receives the resolved controller and WRAM byte");
+    sdnes_cartridge_free(cartridge);
+}
+
+static void check_dmc_controller_overlap(uint8_t rom_d0)
+{
+    static const uint8_t program[] = {0xad, 0x00, 0x40, 0x4c, 0x03, 0x80}; /* LDA $4000; JMP $8003 */
+    SdnesBoard board;
+    SdnesCartridge *cartridge = load_board(&board, program, sizeof program, rom_d0);
+    close_board_cycle(&board);
+    check(board.cpu.get_cycle, "The CPU starts on GET");
+    board.controllers[0].buttons = 1;
+    sdnes_controller_settle(&board.controllers[0], true, false);
+    set_held_read(&board, 0x8000);
+
+    SdnesDmc *dmc = &board.cpu.apu.dmc;
+    sdnes_dmc_write(dmc, 0x4010, 0x0f);
+    sdnes_dmc_write(dmc, 0x4013, 2);
+    sdnes_dmc_enable(dmc, true, true);
+    for (unsigned int i = 0; i < 0x16; ++i)
+        sdnes_dmc_fetch(dmc, 0);
+    for (unsigned int i = 0; i < 428 + 7 * 54 - 3; ++i)
+        sdnes_dmc_clock(dmc);
+    sdnes_dmc_write(dmc, 0x4011, 64);
+
+    for (unsigned int i = 0; i < 6; ++i)
+        close_board_cycle(&board);
+    check(board.cpu.cpu.bus_address == 0x4000 && board.cpu.external_address == 0xc016,
+          "The DMC sample address and held CPU address coexist");
+    find_bus_data(&board, 0xc016, true);
+    check(board.cpu.controller_read_port == 1 && board.cpu_data.sample.driven == UINT8_MAX &&
+          board.cpu_data.sample.conflict == (1u ^ rom_d0),
+          "The DMC address selects the controller and records contention with ROM D0");
+    close_board_cycle(&board);
+    check(dmc->buffer_full && board.cpu.controller_read_port == 0 &&
+          board.cpu.external_address == 0x4000 && board.cpu_data.sample.driven == 0 &&
+          board.cpu_data.sample.value == 1, "The resumed CPU sees the retained controller D0");
+    close_board_cycle(&board);
+    check(board.cpu.cpu.a == 1, "The resumed CPU consumes the retained controller byte");
+
+    for (unsigned int i = 0; i < 8 * 54 && dmc->buffer_full; ++i)
+        close_board_cycle(&board);
+    check(!dmc->buffer_full && dmc->bits_remaining == 8, "The captured DMA byte reaches the DMC shifter");
+    int old_level = dmc->level;
+    for (unsigned int i = 0; i < 54; ++i)
+        close_board_cycle(&board);
+    check(dmc->bits_remaining == 7 && (int)dmc->level - old_level == (rom_d0 ? 2 : -2),
+          "The DMC DAC follows ROM D0 even when the CPU retained controller D0");
+    sdnes_cartridge_free(cartridge);
+}
+
 int main(void)
 {
     check_oam_dma(false);
@@ -286,5 +388,9 @@ int main(void)
     check_oam_warm_reset(true);
     check_oam_tail(252, true);
     check_oam_tail(253, false);
+    check_wram_overlap(0);
+    check_wram_overlap(0x20);
+    check_dmc_controller_overlap(0);
+    check_dmc_controller_overlap(1);
     return EXIT_SUCCESS;
 }
