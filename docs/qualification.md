@@ -73,13 +73,16 @@ Desktop Runtime 10.0.12 and zlib-licensed SDL3 3.4.20.
 
 The native sprite suite also covers partially copied sprites, secondary OAM
 address retention and evaluation reset, the pre-render row handoff, and
-sprite patterns and countdowns interrupted by blanking. The handoff tests
-pin the reference model's outcomes under the documented OAM uncertainties.
+sprite patterns and countdowns interrupted by blanking. It checks the
+first DMA destination after a CPU render-disable write and both frame
+parities when rendering resumes at the first pre-render fetch. These
+tests pin model outcomes under the documented OAM uncertainties.
 
 The production board scheduler also runs a CPU-written PPUCTRL change on
 both sides of the dot 257 horizontal copy and dot 325 pattern-bank latch.
 The PPU tests follow the first sprite dummy address across the scroll copy
-and the four background fetch phases through to visible palette selection.
+and the four background fetch phases through to visible palette selection,
+including a skipped tile reload that exposes the shifted-in high bits.
 An actual CPU read of `$2007` closes on each side of the renderer overlap
 and verifies the attribute read, the stable latched CHR address, and the
 byte that reaches the refill buffer.

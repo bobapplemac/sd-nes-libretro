@@ -982,6 +982,212 @@ static void check_renderer_ppudata(unsigned int close_dot)
     sdnes_cartridge_free(cartridge);
 }
 
+static void check_pre_render_resume(bool shortened_frame, bool resume_at_fetch)
+{
+    SdnesPpu ppu;
+    static const uint8_t chr[8192] = {[0x15] = 0xc0};
+    start_sprite_fixture(&ppu, 8, 0, 0, false);
+    for (unsigned int i = 0; i <= 2u * 262u * 341u; ++i) {
+        if (ppu.scanline == 0 && ppu.dot == 0 && ppu.odd_frame == shortened_frame)
+            break;
+        advance_dots(&ppu, 1, 0);
+    }
+    check(ppu.scanline == 0 && ppu.dot == 0 && ppu.odd_frame == shortened_frame,
+          "Begin evaluation on the selected frame parity");
+    write_register(&ppu, 1, 0x14);
+    advance_sprite_dots(&ppu, 256, chr);
+    check(ppu.secondary_oam[1] == 1, "Evaluation copies tile 1 to secondary OAM");
+    write_register(&ppu, 1, 0);
+    advance_dots(&ppu, 261u * 341u - (resume_at_fetch ? 0u : 1u), 0);
+    check(ppu.scanline == 261 && ppu.dot == (resume_at_fetch ? 256u : 255u) &&
+          ppu.odd_frame == shortened_frame, "Resume relative to the first pre-render fetch");
+    write_register(&ppu, 3, 4);
+    write_register(&ppu, 1, 0x14);
+    advance_sprite_dots(&ppu, 261u - ppu.dot, chr);
+    check(ppu.memory_strobes.latch_address && ppu.current_access.address == 0x0015,
+          "The modeled pre-render comparison selects the retained secondary Y and tile");
+    advance_sprite_dots(&ppu, 1, chr);
+    check(ppu.memory_strobes.read && ppu.current_access.address == 0x0015,
+          "The low-plane data phase retains the selected row");
+    advance_sprite_dots(&ppu, 1, chr);
+    check(ppu.memory_strobes.latch_address && ppu.current_access.address == 0x001d,
+          "The high-plane fetch follows in the same retained row");
+    for (unsigned int i = 0; i < 341 && ppu.scanline == 261; ++i)
+        advance_sprite_dots(&ppu, 1, chr);
+    check(ppu.scanline == 0 && ppu.dot == 0, "Reach the first visible scanline");
+    uint8_t pixels[16];
+    unsigned int count = 0;
+    for (unsigned int i = 0; i < 16; ++i) {
+        advance_sprite_dots(&ppu, 1, chr);
+        if (ppu.pixel_valid && ppu.pixel.color == 0x25)
+            pixels[count++] = ppu.pixel.x;
+    }
+    check(count == 2 && pixels[0] == (shortened_frame ? 0 : 8) && pixels[1] == 9,
+          "The modeled even and shortened frames display the expected first pair of sprite pixels");
+}
+
+static void check_oam_address_at_sprite_idle(void)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    write_register(&ppu, 3, 0x29);
+    write_register(&ppu, 4, 0xa5);
+    write_register(&ppu, 3, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 341u - ppu.dot + 310u, 0);
+    write_register(&ppu, 3, 0x29);
+    advance_dots(&ppu, 1, 0);
+    check(ppu.scanline == 0 && ppu.dot == 311 && ppu.oam_address == 0,
+          "During sprite fetch the next dot clears the written OAM address");
+    advance_dots(&ppu, 14, 0);
+    uint8_t preceding_oam[256];
+    memcpy(preceding_oam, ppu.primary_oam, sizeof preceding_oam);
+    write_register(&ppu, 3, 0x29);
+    advance_dots(&ppu, 341u - 325u + 65u, 0);
+    check(ppu.scanline == 1 && ppu.dot == 65 && ppu.oam_address == 0x29 &&
+          read_register(&ppu, 4) == 0xa5 && memcmp(ppu.primary_oam, preceding_oam, sizeof preceding_oam) == 0,
+          "An idle OAMADDR write seeds the next evaluation without modifying primary OAM");
+}
+
+static void check_oam_cpu_write_sources(void)
+{
+    enum { HEADER = 16, PRG = 16384, CHR = 8192 };
+    uint8_t image[HEADER + PRG + CHR] = {0x4e, 0x45, 0x53, 0x1a, 1, 1};
+    static const uint8_t program[] = {0xa9, 0x10, 0x8d, 3, 0x20, 0x4c, 5, 0x80};
+    memcpy(image + HEADER, program, sizeof program);
+    image[HEADER + 0x3ffd] = 0x80;
+    SdnesCartridge *cartridge = NULL;
+    SdnesBoard board;
+    check(sdnes_cartridge_load(image, sizeof image, &cartridge) == SDNES_CARTRIDGE_OK &&
+          sdnes_board_power(&board, cartridge, 0, true), "Power on the CPU OAMADDR fixture");
+    SdnesPpu *ppu = &board.ppu;
+    start_warm(ppu);
+    write_register(ppu, 3, 0x40);
+    write_register(ppu, 2, 0x30);
+    start_cpu_after_ppu(&board);
+    bool selected = false;
+    bool saw_data = false;
+    bool closed = false;
+    for (unsigned int i = 0; i < 512; ++i) {
+        check(sdnes_board_advance(&board, 1), "The CPU OAMADDR fixture must settle without a bus fault");
+        if (board.cpu.external_address == 0x2003 && !board.cpu.external_read &&
+            board.cpu_selection == SDNES_CPU_MEMORY_PPU) {
+            SdnesBusSample bus = board.cpu_data.sample;
+            if (!selected) {
+                check(ppu->oam_address == 0x40 && sdnes_ppu_read_io_latch(ppu) == 0x30 &&
+                      bus.value == 0x20 && bus.driven == 0,
+                      "The address, PPU I/O latch, and retained CPU byte differ at select");
+                selected = true;
+            }
+            if (bus.driven == UINT8_MAX) {
+                check(bus.value == 0x10 && ppu->oam_address == 0x40,
+                      "During the selected write the driven data has yet to replace OAMADDR");
+                saw_data = true;
+            }
+        } else if (saw_data) {
+            check(ppu->oam_address == 0x10, "The OAMADDR write closes on the driven CPU byte");
+            closed = true;
+            break;
+        }
+    }
+    check(closed, "The fixture observed the complete selected write");
+    sdnes_cartridge_free(cartridge);
+}
+
+static void check_resumed_attribute_latch(void)
+{
+    SdnesPpu ppu;
+    static const uint8_t sprite[] = {0, 5, 0, 0x20};
+    start_warm(&ppu);
+    write_register(&ppu, 3, 0);
+    for (unsigned int i = 0; i < sizeof sprite; ++i)
+        write_register(&ppu, 4, sprite[i]);
+    write_register(&ppu, 3, 0x0a);
+    write_register(&ppu, 4, 0x80);
+    write_register(&ppu, 3, 0);
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 341u - ppu.dot + 257u, 0);
+    write_register(&ppu, 1, 0);
+    write_register(&ppu, 3, 0x0a);
+    advance_dots(&ppu, 1, 0);
+    check(read_register(&ppu, 4) == 0x80, "Blanking selects the primary OAM attribute byte");
+    write_register(&ppu, 1, 0x08);
+    advance_dots(&ppu, 1, 0);
+    check(read_register(&ppu, 4) == 5, "Resumed rendering selects the retained secondary tile");
+    advance_dots(&ppu, 2, 0);
+    check(ppu.scanline == 0 && ppu.dot == 261 && ppu.memory_strobes.latch_address &&
+          (ppu.current_access.address & 7u) == 7, "The previously latched attribute still flips the first pattern row");
+}
+
+static void check_render_disable_first_dma_byte(unsigned int cpu_start_dot, unsigned int primary_advance)
+{
+    enum { HEADER = 16, PRG = 16384, CHR = 8192 };
+    uint8_t image[HEADER + PRG + CHR] = {0x4e, 0x45, 0x53, 0x1a, 1, 1};
+    static const uint8_t program[] = {
+        0xa9, 0, 0x8d, 1, 0x20,   /* Disable rendering. */
+        0xa9, 0x82, 0x8d, 0x14, 0x40, /* Start OAM DMA. */
+        0x4c, 0x0a, 0x80
+    };
+    memcpy(image + HEADER, program, sizeof program);
+    image[HEADER + 0x200] = 0xa5;
+    image[HEADER + 0x3ffd] = 0x80;
+    SdnesCartridge *cartridge = NULL;
+    SdnesBoard board;
+    check(sdnes_cartridge_load(image, sizeof image, &cartridge) == SDNES_CARTRIDGE_OK &&
+          sdnes_board_power(&board, cartridge, 0, true), "Power on the render-disable DMA fixture");
+    SdnesPpu *ppu = &board.ppu;
+    start_warm(ppu);
+    for (unsigned int sprite = 0; sprite < 64; ++sprite) {
+        write_register(ppu, 3, (uint8_t)(sprite * 4u));
+        write_register(ppu, 4, 0xff);
+    }
+    write_register(ppu, 3, 0);
+    write_register(ppu, 1, 0x08);
+    advance_dots(ppu, 341u - ppu->dot + cpu_start_dot, 0);
+    start_cpu_after_ppu(&board);
+
+    uint8_t preceding_address = ppu->oam_address;
+    for (unsigned int edge = 0; edge < 1200 && ppu->rendering_enabled; ++edge) {
+        preceding_address = ppu->oam_address;
+        check(sdnes_board_advance(&board, 1), "The board settles through the CPU render-disable write");
+    }
+    uint8_t first_destination = (uint8_t)(preceding_address + primary_advance);
+    check(!ppu->rendering_enabled && (ppu->dot >= 65 && ppu->dot <= 256) == (primary_advance != 0) &&
+          ppu->oam_address == first_destination, "Render disable advances OAMADDR by the reference amount");
+    uint8_t first_data = (first_destination & 3u) == 2 ? 0xa1 : 0xa5;
+    check(ppu->primary_oam[first_destination] != first_data, "The first DMA write has yet to arrive");
+    for (unsigned int edge = 0; edge < 1200 && ppu->primary_oam[first_destination] != first_data; ++edge)
+        check(sdnes_board_advance(&board, 1), "The board settles through the first DMA write");
+    check(ppu->primary_oam[first_destination] == first_data &&
+          ppu->oam_address == (uint8_t)(first_destination + 1u),
+          "The first DMA byte lands at the OAM address left by render disable");
+    sdnes_cartridge_free(cartridge);
+}
+
+static void check_skipped_tile_reload_pixels(unsigned int blank_dot)
+{
+    SdnesPpu ppu;
+    start_warm(&ppu);
+    write_palette(&ppu, 0x3f00, 0x0f);
+    write_palette(&ppu, 0x3f02, 0x22);
+    address(&ppu, 0);
+    advance_dots(&ppu, 341u - ppu.dot, 0);
+    write_register(&ppu, 1, 0x0a);
+    advance_dots(&ppu, blank_dot - 2u, 0);
+    write_register(&ppu, 1, 0);
+    advance_dots(&ppu, 1, 0);
+    write_register(&ppu, 1, 0x0a);
+    unsigned int exposed = 0;
+    for (unsigned int dot = blank_dot; dot <= 26; ++dot) {
+        advance_dots(&ppu, 1, 0);
+        if (ppu.pixel_valid && ppu.pixel.color == 0x22) {
+            check(ppu.pixel.x == 17u + exposed, "The exposed high-plane pixels begin at X=17");
+            ++exposed;
+        }
+    }
+    check(exposed == (blank_dot == 8 ? 7u : 0u), "Only the later blank exposes the seven shifted-in high bits");
+}
+
 int main(void)
 {
     for (unsigned int offset = 0; offset <= 6; offset += 2) {
@@ -1043,5 +1249,17 @@ int main(void)
     check_board_control_write(325, 325, 0x10, 0);
     check_renderer_ppudata(225);
     check_renderer_ppudata(226);
+    check_pre_render_resume(false, false);
+    check_pre_render_resume(true, false);
+    check_pre_render_resume(false, true);
+    check_pre_render_resume(true, true);
+    check_oam_address_at_sprite_idle();
+    check_oam_cpu_write_sources();
+    check_resumed_attribute_latch();
+    check_render_disable_first_dma_byte(164, 1);
+    check_render_disable_first_dma_byte(165, 5);
+    check_render_disable_first_dma_byte(288, 0);
+    check_skipped_tile_reload_pixels(7);
+    check_skipped_tile_reload_pixels(8);
     return EXIT_SUCCESS;
 }
