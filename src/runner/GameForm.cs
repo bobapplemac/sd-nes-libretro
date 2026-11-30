@@ -42,6 +42,8 @@ internal sealed class GameForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
 
+        core = new CoreSession(viewport.CopyFrame, SubmitAudio);
+        cartridges = new CartridgeSession(core, storage);
         pauseItem = Item("&Pause", Keys.Control | Keys.P, TogglePause);
         resetItem = Item("&Reset", Keys.Control | Keys.R, ResetGame);
         integerItem = Item("&Integer scaling", Keys.None, ToggleIntegerScale);
@@ -51,7 +53,8 @@ internal sealed class GameForm : Form
             MenuGroup("&File", Item("&Open ROM…", Keys.Control | Keys.O, OpenDialog),
                  new ToolStripSeparator(), Item("E&xit", Keys.None, Close)),
             MenuGroup("&Emulation", pauseItem, resetItem),
-            MenuGroup("&View", Item("&Fullscreen", Keys.F11, ToggleFullscreen), integerItem, aspectItem),
+            MenuGroup("&View", Item("&Fullscreen", Keys.F11, ToggleFullscreen), integerItem, aspectItem,
+                BuildPaletteMenu()),
             MenuGroup("&Settings", Item("&Controller bindings…", Keys.None, EditBindings),
                  Item("&Audio…", Keys.None, EditAudio), muteItem)
         ]);
@@ -61,8 +64,6 @@ internal sealed class GameForm : Form
         ApplySettings();
         UpdateTitleAndCommands();
 
-        core = new CoreSession(viewport.CopyFrame, SubmitAudio);
-        cartridges = new CartridgeSession(core, storage);
         var mediaErrors = new List<string>();
         try { gamepads = new Gamepads(); }
         catch (InvalidOperationException error) { mediaErrors.Add($"Gamepads: {error.Message}"); }
@@ -100,6 +101,30 @@ internal sealed class GameForm : Form
     }
 
     private static ToolStripMenuItem MenuGroup(string text, params ToolStripItem[] items) => new(text, null, items);
+
+    private ToolStripMenuItem BuildPaletteMenu()
+    {
+        var menu = new ToolStripMenuItem("Color &palette") { Enabled = core.PaletteChoices.Count > 0 };
+        if (!menu.Enabled)
+            return menu;
+        string selected = preferences.Palette is { } saved && core.PaletteChoices.Contains(saved)
+            ? saved
+            : core.PaletteChoices[0];
+        core.SetPalette(selected);
+        foreach (string choice in core.PaletteChoices)
+        {
+            var item = new ToolStripMenuItem(choice) { Checked = choice == selected };
+            item.Click += (_, _) =>
+            {
+                core.SetPalette(choice);
+                preferences.Palette = choice;
+                foreach (ToolStripMenuItem entry in menu.DropDownItems)
+                    entry.Checked = entry == item;
+            };
+            menu.DropDownItems.Add(item);
+        }
+        return menu;
+    }
 
     private void UpdateTitleAndCommands()
     {

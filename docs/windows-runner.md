@@ -34,6 +34,12 @@ first keyboard defaults are X/Z for A/B, Backspace/Enter for Select/Start,
 and the arrow keys. The first two SDL gamepads fill the two controller
 ports. Keyboard and gamepad mappings apply independently to each port.
 
+**View → Color palette** offers Persune 2C02G (US), SD-NES, and Persune
+GV-USB2 (NTSC-M). The first is the default in both the runner and the core.
+The runner uses the core's advertised options and saves the selected preset
+with the other preferences. Changes appear on the next emulated frame.
+[Persune palette sources and license](../third_party/persune/README.md)
+
 Preferences are stored under `%LOCALAPPDATA%/SDNES-Libretro`. When the loaded
 core exposes battery RAM, the runner saves it to a file keyed by the full
 image SHA-256 before switching ROMs or closing. It replaces the save only
@@ -65,10 +71,10 @@ fullscreen and restoration, the ROM picker, and the corrected controller
 dialog. Keyboard remapping from X to K was confirmed in the dialog.
 The available host reported zero connected physical gamepads.
 `tests/RunnerMedia` exercised the same SDL gamepad source with two virtual
-devices, including remapping, independent disconnect and hotplug. The final mapper-enabled package
-was also built outside the repository and its DLL was exercised by the
-standalone Libretro host. The paced game session above used the qualified
-NROM development package.
+devices, including remapping, independent disconnect and hotplug. The final
+mapper-enabled package was also built outside the repository and its DLL
+was exercised by the standalone Libretro host. The paced game session
+above used the qualified NROM development package.
 
 The final package was also tested with its actual WinForms form kept
 hidden. The test delivered a synthetic Enter press and release before
@@ -84,6 +90,16 @@ with X. The runner recorded three keyboard input samples. Ctrl+O opened the
 Windows NES image picker. The owner selected a local Tetris image in the
 dialog, and the same window switched its title and displayed a running
 Tetris game. The application closed normally and wrote its playback report.
+
+The palette-enabled package ran from a temporary directory outside the
+checkout. Its View menu showed all three presets with Persune 2C02G (US)
+checked. Choosing Persune GV-USB2 (NTSC-M) visibly changed the viewport
+and saved the selection on normal close. The packaged-form test checks
+both the menu checkmark and the viewport RGB value before and after a live
+switch, then verifies they are restored in a new form. The independent
+Libretro host checks the default in all three software pixel formats,
+live changes, unknown-option fallback, and identical PCM with SD-NES and
+the default.
 
 To run those checks, build the test project in its own artifact
 directory and copy the package's two native DLLs beside the test DLL.

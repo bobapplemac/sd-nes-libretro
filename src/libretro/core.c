@@ -3,8 +3,10 @@
 #include "audio.h"
 #include "board.h"
 #include "palette.h"
+#include "persune_palettes.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 enum {
     WIDTH = 256,
@@ -32,7 +34,8 @@ typedef struct {
 static Game *game;
 static bool initialized;
 static bool joypad_connected[2] = {true, true};
-static uint32_t colors[SDNES_PALETTE_CODES * SDNES_EMPHASIS_BANKS];
+static uint32_t sdnes_colors[SDNES_PALETTE_CODES * SDNES_EMPHASIS_BANKS];
+static const uint32_t *colors = persune_2c02g_us;
 static retro_environment_t environment;
 static retro_video_refresh_t video_refresh;
 static retro_audio_sample_t audio_sample;
@@ -48,7 +51,17 @@ static const unsigned int nes_button_ids[] = {
     RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT
 };
 
-void retro_set_environment(retro_environment_t callback) { environment = callback; }
+void retro_set_environment(retro_environment_t callback)
+{
+    // This single option also works with hosts using the original option API.
+    static struct retro_variable options[] = {
+        {"sdnes_palette", "Color palette; Persune 2C02G (US)|SD-NES|Persune GV-USB2 (NTSC-M)"},
+        {NULL, NULL}
+    };
+    environment = callback;
+    if (environment != NULL)
+        environment(RETRO_ENVIRONMENT_SET_VARIABLES, options);
+}
 void retro_set_video_refresh(retro_video_refresh_t callback) { video_refresh = callback; }
 void retro_set_audio_sample(retro_audio_sample_t callback) { audio_sample = callback; }
 void retro_set_audio_sample_batch(retro_audio_sample_batch_t callback) { audio_batch = callback; }
@@ -62,7 +75,7 @@ void retro_init(void)
     if (initialized)
         return;
     initialized = true;
-    sdnes_palette_init(colors);
+    sdnes_palette_init(sdnes_colors);
     struct retro_log_callback logging = {0};
     if (environment != NULL && environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logging))
         log_message = logging.log;
@@ -135,6 +148,18 @@ static void describe_inputs(void)
     environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, descriptors);
 }
 
+static void select_palette(void)
+{
+    struct retro_variable option = {.key = "sdnes_palette"};
+    colors = persune_2c02g_us;
+    if (environment == NULL || !environment(RETRO_ENVIRONMENT_GET_VARIABLE, &option) || option.value == NULL)
+        return;
+    if (strcmp(option.value, "SD-NES") == 0)
+        colors = sdnes_colors;
+    else if (strcmp(option.value, "Persune GV-USB2 (NTSC-M)") == 0)
+        colors = persune_gvusb2;
+}
+
 bool retro_load_game(const struct retro_game_info *info)
 {
     if (!initialized || game != NULL || info == NULL)
@@ -159,6 +184,7 @@ bool retro_load_game(const struct retro_game_info *info)
     loaded->levels = sdnes_apu_levels(&loaded->board.cpu.apu);
     sdnes_audio_power(&loaded->audio, loaded->levels);
     game = loaded;
+    select_palette();
     describe_inputs();
     return true;
 }
@@ -268,6 +294,9 @@ void retro_run(void)
 {
     if (game == NULL)
         return;
+    bool palette_changed = false;
+    if (environment != NULL && environment(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &palette_changed) && palette_changed)
+        select_palette();
     sample_inputs(&game->board);
     size_t samples = game->faulted ? 0 : run_frame(game);
     if (video_refresh != NULL) {

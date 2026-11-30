@@ -7,6 +7,7 @@ internal sealed class Preferences
 {
     public bool IntegerScale { get; set; } = true;
     public bool CorrectAspect { get; set; } = true;
+    public string? Palette { get; set; }
     public bool Mute { get; set; }
     public int Volume { get; set; } = 75;
     public Keys[][] Keyboard { get; set; } =

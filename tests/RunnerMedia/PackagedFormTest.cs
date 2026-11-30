@@ -37,6 +37,11 @@ internal static class PackagedFormTest
             Call(form, "OnKeyDown", pressed);
             Call(form, "OnKeyUp", new KeyEventArgs(Keys.Enter));
             Call(form, "TickGame");
+            CheckPalette(form, "Persune 2C02G (US)", 0x575757);
+            PaletteItems(form).Single(item => item.Text == "Persune GV-USB2 (NTSC-M)").PerformClick();
+            Thread.Sleep(20); // Let the next frame become due while the test owns the message loop.
+            Call(form, "TickGame");
+            CheckPalette(form, "Persune GV-USB2 (NTSC-M)", 0x494949);
             Call(form, "OpenRom", other);
             if (!pressed.Handled || File.ReadAllBytes(save)[0] != 1)
                 throw new InvalidOperationException("The Start tap did not reach the guest or save during the game change.");
@@ -47,18 +52,36 @@ internal static class PackagedFormTest
             Call(form, "OpenRom", file);
             Call(form, "OnActivated", EventArgs.Empty);
             Call(form, "TickGame");
+            CheckPalette(form, "Persune GV-USB2 (NTSC-M)", 0x494949);
             var closing = new FormClosingEventArgs(CloseReason.UserClosing, false);
             Call(form, "OnFormClosing", closing);
             if (closing.Cancel || File.ReadAllBytes(save)[0] != 0)
                 throw new InvalidOperationException("The form did not save the new guest byte during normal closing.");
         }
-        Console.WriteLine("Packaged form passed WinForms Enter routing, a short Start tap, ROM switch, and close.");
+        Console.WriteLine("Packaged form passed Enter routing, a short Start tap, ROM switch, close, and live and saved palette selection.");
 
         Form Open() => (Form)Activator.CreateInstance(formType, storage, null, null)!;
     }
 
     private static object? Call(object target, string method, params object[] args) =>
         target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(target, args);
+
+    private static IEnumerable<ToolStripMenuItem> PaletteItems(Form form)
+    {
+        var view = (ToolStripMenuItem)form.MainMenuStrip!.Items.Cast<ToolStripItem>().Single(item => item.Text == "&View");
+        var menu = (ToolStripMenuItem)view.DropDownItems.Cast<ToolStripItem>().Single(item => item.Text == "Color &palette");
+        return menu.DropDownItems.Cast<ToolStripMenuItem>();
+    }
+
+    private static void CheckPalette(Form form, string choice, int rgb)
+    {
+        Control viewport = form.Controls.Cast<Control>().Single(control => control.GetType().Name == "GameViewport");
+        var bitmap = (Bitmap)viewport.GetType().GetField("frame", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(viewport)!;
+        if (PaletteItems(form).Single(item => item.Checked).Text != choice ||
+            (bitmap.GetPixel(0, 0).ToArgb() & 0xffffff) != rgb)
+            throw new InvalidOperationException($"The selected palette {choice} did not reach the viewport.");
+    }
 
     private static byte[] MakeInputRom()
     {

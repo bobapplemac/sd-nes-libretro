@@ -91,6 +91,13 @@ The mapper comparisons include both IRQ behaviors in independent fixtures,
 timed cartridge IRQ and A12 observations, and battery-backed storage
 through the actual shared library.
 
+The palette update passed all seven native CTests in Windows x64 Debug,
+Release, and ASan/UBSan, all eight pinned Blargg tests, and AccuracyCoin
+147/147 with zero skips. The historical RGB and WAV hashes matched at all
+four startup offsets, and the two local NROM frame hashes matched the
+reference. The [Windows runner record](windows-runner.md) covers the
+foreground and packaged-form palette checks.
+
 ## Owner review
 
 - Final source acceptance and VAL-012 remain owner decisions. No formal

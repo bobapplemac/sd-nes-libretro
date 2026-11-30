@@ -12,6 +12,9 @@ source revisions, Windows x64 results and remaining review items.
 Build the Release core, then package the .NET 10 WinForms runner with
 `tools/Package-Runner.ps1`. The [Windows runner guide](docs/windows-runner.md)
 lists the pinned SDL3 download, controls, local storage and playback results.
+The runner and Libretro core default to Persune 2C02G (US). Choose another
+preset in the runner's **View → Color palette** menu or in the host's core
+options.
 
 ## Build and test the native code
 
@@ -49,3 +52,4 @@ The sources derive from Andrew Moore's MIT-licensed SD-NES and SD-NES-Turbo.
 See [LICENSE](LICENSE) and the exact source references in the
 [baseline record](docs/reference-baseline.md). The Libretro adapter uses the
 official MIT-licensed [Libretro header](third_party/libretro/LICENSE).
+The [Persune RGB presets](third_party/persune/README.md) are MIT-0.

@@ -10,6 +10,10 @@ internal sealed unsafe class CoreSession : IDisposable
 {
     private const uint SetPixelFormat = 10;
     private const uint SetInputDescriptors = 11;
+    private const uint GetVariable = 15;
+    private const uint SetVariables = 16;
+    private const uint GetVariableUpdate = 17;
+    private const string PaletteKey = "sdnes_palette";
     private const uint Xrgb8888 = 1;
     private const uint Joypad = 1;
     private const uint SaveRam = 0;
@@ -30,6 +34,8 @@ internal sealed unsafe class CoreSession : IDisposable
     private bool disposed;
     private bool videoReceived;
     private bool audioReceived;
+    private nint paletteValue;
+    private bool paletteChanged;
     private byte port1;
     private byte port2;
 
@@ -56,18 +62,20 @@ internal sealed unsafe class CoreSession : IDisposable
             memoryData = (delegate* unmanaged[Cdecl]<uint, nint>)Export("retro_get_memory_data");
             memorySize = (delegate* unmanaged[Cdecl]<uint, nuint>)Export("retro_get_memory_size");
 
+            current = this;
             SetCallback("retro_set_environment", (nint)(delegate* unmanaged[Cdecl]<uint, nint, byte>)&Environment);
+            callbackFailure?.Throw();
             SetCallback("retro_set_video_refresh", (nint)(delegate* unmanaged[Cdecl]<nint, uint, uint, nuint, void>)&Video);
             SetCallback("retro_set_audio_sample", 0);
             SetCallback("retro_set_audio_sample_batch", (nint)(delegate* unmanaged[Cdecl]<nint, nuint, nuint>)&Audio);
             SetCallback("retro_set_input_poll", (nint)(delegate* unmanaged[Cdecl]<void>)&Poll);
             SetCallback("retro_set_input_state", (nint)(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short>)&Input);
-            current = this;
             init();
         }
         catch
         {
             current = null;
+            Marshal.FreeCoTaskMem(paletteValue);
             NativeLibrary.Free(library);
             throw;
         }
@@ -75,16 +83,33 @@ internal sealed unsafe class CoreSession : IDisposable
 
     public bool Loaded { get; private set; }
     public double FramesPerSecond { get; private set; }
+    public IReadOnlyList<string> PaletteChoices { get; private set; } = [];
+
+    public void SetPalette(string choice)
+    {
+        if (!PaletteChoices.Contains(choice))
+            throw new ArgumentException("The core did not advertise this palette.", nameof(choice));
+        nint value = Marshal.StringToCoTaskMemUTF8(choice);
+        Marshal.FreeCoTaskMem(paletteValue);
+        paletteValue = value;
+        paletteChanged = true;
+    }
 
     public void Load(byte[] rom)
     {
         fixed (byte* data = rom)
         {
             GameInfo info = new() { Data = (nint)data, Size = (nuint)rom.Length };
+            callbackFailure = null;
             if (load(&info) == 0)
                 throw new InvalidDataException("The core rejected this NES cartridge.");
         }
         Loaded = true;
+        if (callbackFailure is { } failure)
+        {
+            Unload();
+            failure.Throw();
+        }
         AvInfo av = default;
         avInfo(&av);
         if (av.Geometry.Width != 256 || av.Geometry.Height != 240 || av.Timing.SampleRate != 48_000 ||
@@ -137,6 +162,7 @@ internal sealed unsafe class CoreSession : IDisposable
         Unload();
         deinit();
         current = null;
+        Marshal.FreeCoTaskMem(paletteValue);
         NativeLibrary.Free(library);
     }
 
@@ -149,8 +175,46 @@ internal sealed unsafe class CoreSession : IDisposable
     {
         SetPixelFormat => data != 0 && *(uint*)data == Xrgb8888 ? (byte)1 : (byte)0,
         SetInputDescriptors => 1,
+        SetVariables or GetVariable or GetVariableUpdate when current is { } session =>
+            session.PaletteOption(command, data),
         _ => 0
     };
+
+    private byte PaletteOption(uint command, nint data)
+    {
+        try
+        {
+            if (data == 0)
+                return command == GetVariableUpdate ? (byte)0 : (byte)1;
+            if (command == GetVariableUpdate)
+            {
+                *(byte*)data = paletteChanged ? (byte)1 : (byte)0;
+                return 1;
+            }
+
+            var variable = (Variable*)data;
+            bool isPalette = Marshal.PtrToStringUTF8(variable->Key) == PaletteKey;
+            if (command == GetVariable)
+            {
+                variable->Value = isPalette ? paletteValue : 0;
+                if (isPalette)
+                    paletteChanged = false;
+            }
+            else if (isPalette && Marshal.PtrToStringUTF8(variable->Value) is { } description)
+            {
+                // The original ABI stores the description and the choices in one string.
+                int separator = description.IndexOf(';');
+                if (separator >= 0)
+                    PaletteChoices = description[(separator + 1)..].Split('|', StringSplitOptions.TrimEntries);
+            }
+            return 1;
+        }
+        catch (Exception error)
+        {
+            callbackFailure ??= ExceptionDispatchInfo.Capture(error);
+            return 0;
+        }
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Video(nint data, uint width, uint height, nuint pitch)
@@ -209,6 +273,13 @@ internal sealed unsafe class CoreSession : IDisposable
         public nint Data;
         public nuint Size;
         public nint Metadata;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Variable
+    {
+        public nint Key;
+        public nint Value;
     }
 
     [StructLayout(LayoutKind.Sequential)]

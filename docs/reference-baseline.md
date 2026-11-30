@@ -132,7 +132,8 @@ the integrated scheduler.
 
 The scheduler follows Turbo's `src/SDNES.Core/Hardware/Motherboard.cs`.
 The PPU translates `Hardware/Ppu/Rp2C02G*.cs` and `DigitalPixel.cs`.
-Native display and PCM conversion follow `NtscDisplayPalette.cs`,
+The differential video probe explicitly uses the original SD-NES RGB
+mapping from `NtscDisplayPalette.cs` for byte comparisons. PCM conversion follows
 `NtscAudioResampler.cs`, `NesAudioOutputFilter.cs` and `PcmWaveFile.cs`
 in Turbo's `src/SDNES.Presentation`. The reference's unresolved immediate
 OAM-row effects and analog-dependent behavior remain outside the qualified
@@ -205,7 +206,8 @@ The untouched MIT header is from libretro-common commit
 `469b0fbe2919ca9f5372b48a94ff8af51f70ee00c364798ec70670ecf6b7f9da`.
 Only the 25 standard API functions are exported by the Windows DLL.
 
-The independent host passed all six CTests on Debug, Release and ASan/UBSan.
+The native suite passed all seven CTests on Debug, Release and ASan/UBSan
+on Windows x64, including the independent host.
 It exercised owned in-memory loads, malformed input, warm reset, both
 joypads, frame and poll cadence, software pixel formats XRGB8888, RGB565
 and 0RGB1555, and deterministic PCM via both callback forms. The core polls
@@ -216,3 +218,10 @@ rendered frames, and the test checks the sample counts across 180 frames
 for each format. The mono DAC mix is presented as identical stereo channels
 at 48 kHz. No NROM save RAM, special loading, save states or cheats are
 advertised. Bulky test observation is compiled into separate executables.
+
+The Libretro display defaults to Persune 2C02G (US), including when the
+host omits core options. An option-aware host can switch among that preset,
+SD-NES and Persune GV-USB2 (NTSC-M) at frame boundaries. Palette selection
+only maps the PPU color codes and emphasis bits to display RGB. The
+headless comparison keeps the original SD-NES mapping for the recorded
+reference bytes.

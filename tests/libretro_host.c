@@ -113,9 +113,33 @@ static unsigned int batches;
 static unsigned int sample_calls;
 static uint64_t samples;
 static uint64_t pcm_fingerprint;
+static bool palette_registered;
+static const char *palette_value;
+static bool palette_changed;
+static uint32_t expected_rgb = 0x575757;
 
 static bool RETRO_CALLCONV environment(unsigned int command, void *data)
 {
+    if (command == RETRO_ENVIRONMENT_SET_VARIABLES) {
+        const struct retro_variable *options = data;
+        check(strcmp(options[0].key, "sdnes_palette") == 0 &&
+              strcmp(options[0].value, "Color palette; Persune 2C02G (US)|SD-NES|Persune GV-USB2 (NTSC-M)") == 0 &&
+              options[1].key == NULL && options[1].value == NULL,
+              "Palette registration puts Persune 2C02G (US) first as the default");
+        palette_registered = true;
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_VARIABLE && palette_value != NULL) {
+        struct retro_variable *option = data;
+        check(strcmp(option->key, "sdnes_palette") == 0, "Core queries the advertised palette key");
+        option->value = palette_value;
+        palette_changed = false;
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE && palette_value != NULL) {
+        *(bool *)data = palette_changed;
+        return true;
+    }
     if (command == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
         ++offered_formats;
         return *(const enum retro_pixel_format *)data == accepted_format;
@@ -155,11 +179,11 @@ static void RETRO_CALLCONV video(const void *data, unsigned int width, unsigned 
     check(polled && data != NULL && width == 256 && height == 240, "Complete software frame");
     if (accepted_format == RETRO_PIXEL_FORMAT_XRGB8888) {
         const uint32_t *pixels = data;
-        check(pitch == 1024 && pixels[0] == 0x646464 && pixels[256 * 240 - 1] == 0x646464,
+        check(pitch == 1024 && pixels[0] == expected_rgb && pixels[256 * 240 - 1] == expected_rgb,
               "XRGB8888 pixel packing, width, and pitch");
     } else {
         const uint16_t *pixels = data;
-        uint16_t expected = accepted_format == RETRO_PIXEL_FORMAT_RGB565 ? 0x632c : 0x318c;
+        uint16_t expected = accepted_format == RETRO_PIXEL_FORMAT_RGB565 ? 0x52aa : 0x294a;
         check(pitch == 512 && pixels[0] == expected && pixels[256 * 240 - 1] == expected,
               "16-bit software pixel packing, width, and pitch");
     }
@@ -284,6 +308,32 @@ static uint64_t run_format(const Api *api, enum retro_pixel_format format, bool 
     return pcm_fingerprint;
 }
 
+static void check_palette_switches(const Api *api)
+{
+    static const struct {
+        const char *choice;
+        uint32_t rgb;
+    } frames[] = {
+        {"SD-NES", 0x646464},
+        {"Persune GV-USB2 (NTSC-M)", 0x494949},
+        {"Persune 2C02G (US)", 0x575757},
+        {"Unknown palette", 0x575757}
+    };
+    accepted_format = RETRO_PIXEL_FORMAT_XRGB8888;
+    palette_value = frames[0].choice;
+    api->retro_set_audio_sample_batch(batch_audio);
+    load_fixture(api);
+    for (size_t frame = 0; frame < sizeof frames / sizeof frames[0]; ++frame) {
+        palette_value = frames[frame].choice;
+        expected_rgb = frames[frame].rgb;
+        // The first choice must already be active from loading the game.
+        palette_changed = frame > 0;
+        run(api, true, true);
+    }
+    api->retro_unload_game();
+    palette_value = NULL;
+}
+
 static void check_mmc1_save(const Api *api, bool battery)
 {
     enum { HEADER = 16, PRG = 131072, CHR = 8192, RAM = 8192 };
@@ -404,6 +454,7 @@ int main(int argc, char **argv)
           "System info describes in-memory NES content");
 
     api.retro_set_environment(environment);
+    check(palette_registered, "Palette options are registered when the environment is set");
     api.retro_set_video_refresh(video);
     api.retro_set_audio_sample(single_audio);
     api.retro_set_input_poll(poll_input);
@@ -431,6 +482,11 @@ int main(int argc, char **argv)
           "Pixel negotiation does not change the deterministic PCM stream");
     check(run_format(&api, RETRO_PIXEL_FORMAT_0RGB1555, false) == expected,
           "Fallback pixel and audio callback formats preserve the PCM stream");
+    palette_value = "SD-NES";
+    expected_rgb = 0x646464;
+    check(run_format(&api, RETRO_PIXEL_FORMAT_XRGB8888, true) == expected,
+          "Selecting a palette preserves the deterministic PCM stream");
+    check_palette_switches(&api);
     check_mmc1_save(&api, true);
     check_mmc1_save(&api, false);
     check_mmc3_ram(&api, true);

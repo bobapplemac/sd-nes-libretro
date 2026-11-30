@@ -31,4 +31,5 @@ Copy-Item -LiteralPath $Core -Destination (Join-Path $publish 'sd_nes_libretro.d
 Copy-Item -LiteralPath $sdl -Destination (Join-Path $publish 'SDL3.dll')
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $publish 'LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $root 'third_party/libretro/LICENSE') -Destination (Join-Path $notices 'Libretro-LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $root 'third_party/persune/LICENSE') -Destination (Join-Path $notices 'Persune-LICENSE.txt')
 Copy-Item -LiteralPath $sdlLicense -Destination (Join-Path $notices 'SDL-LICENSE.txt')
