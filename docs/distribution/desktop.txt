@@ -1,0 +1,16 @@
+SD-NES-Libretro | Windows x64 desktop
+
+Extract the entire ZIP into a folder and run SDNES.exe. The .NET desktop
+runtime and SDL3 are included. Keep all the extracted files together.
+
+Use File > Open ROM (Ctrl+O) to open your own .nes image. On port 1,
+the arrow keys are the D-pad, X is A, Z is B, Enter is Start, and
+Backspace is Select. Configure either controller in Settings.
+
+F5 saves one state per ROM. F8 loads it. Ctrl+P pauses, Ctrl+R resets,
+and F11 toggles fullscreen. Escape leaves fullscreen.
+
+The application writes preferences, save states, and battery saves
+under %LOCALAPPDATA%/SDNES-Libretro. No games are included.
+
+https://github.com/bobapplemac/sd-nes-libretro

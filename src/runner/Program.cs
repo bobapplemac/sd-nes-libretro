@@ -4,6 +4,8 @@ namespace SDNES.Runner;
 
 internal static class Program
 {
+    public const string ProductName = "SD-NES-Libretro";
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -11,7 +13,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         if (args.Length > 1)
         {
-            MessageBox.Show("Usage: SDNES.exe [ROM path]", "SD-NES");
+            MessageBox.Show("Usage: SDNES.exe [ROM path]", ProductName);
             return;
         }
         string root = Environment.GetEnvironmentVariable("SDNES_RUNNER_DATA") ??
@@ -28,7 +30,7 @@ internal static class Program
         catch (Exception error) when (error is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException
                                       or IOException or InvalidOperationException)
         {
-            MessageBox.Show(error.Message, "SD-NES", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(error.Message, ProductName, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 }

@@ -1,0 +1,11 @@
+SD-NES-Libretro | Windows x64 standalone core
+
+Extract the ZIP. In a compatible 64-bit Windows Libretro frontend, load
+sd_nes_libretro.dll as a local core, then open your own .nes image.
+The frontend manages controls, battery saves, and save-state files.
+
+For frontends with core-info support, copy sd_nes_libretro.info to the
+configured core-info directory. No firmware, .NET, or SDL is required.
+
+Supported boards and documentation
+https://github.com/bobapplemac/sd-nes-libretro

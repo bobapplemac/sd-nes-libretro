@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Core,
     [string]$Output,
-    [string]$SdlDirectory
+    [string]$SdlDirectory,
+    [switch]$SelfContained
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,13 +24,35 @@ $notices = (New-Item -ItemType Directory -Force -Path (Join-Path $publish 'third
 $artifacts = (New-Item -ItemType Directory -Force -Path (Join-Path $root 'out/runner-package')).FullName
 $project = Join-Path $root 'src/runner/SDNES.Runner.csproj'
 $nuget = Join-Path $artifacts 'NuGet.Config'
-'<configuration><packageSources><clear /></packageSources></configuration>' |
+$feeds = if ($SelfContained) { '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />' } else { '' }
+"<configuration><packageSources><clear />$feeds</packageSources></configuration>" |
     Set-Content -LiteralPath $nuget -Encoding utf8
-dotnet restore $project --configfile $nuget --artifacts-path $artifacts -r win-x64
-dotnet publish $project -c Release --no-restore --artifacts-path $artifacts -r win-x64 --no-self-contained -o $publish
+$deployment = @('-p:SelfContained=false')
+if ($SelfContained) {
+    $runtime = '10.0.12'
+    $deployment = @('-p:SelfContained=true', "-p:RuntimeFrameworkVersion=$runtime")
+}
+dotnet restore $project --configfile $nuget --artifacts-path $artifacts -r win-x64 @deployment
+dotnet publish $project -c Release --no-restore --artifacts-path $artifacts -r win-x64 @deployment -p:DebugType=None -o $publish
 Copy-Item -LiteralPath $Core -Destination (Join-Path $publish 'sd_nes_libretro.dll')
 Copy-Item -LiteralPath $sdl -Destination (Join-Path $publish 'SDL3.dll')
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $publish 'LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $root 'third_party/libretro/LICENSE') -Destination (Join-Path $notices 'Libretro-LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $root 'third_party/persune/LICENSE') -Destination (Join-Path $notices 'Persune-LICENSE.txt')
 Copy-Item -LiteralPath $sdlLicense -Destination (Join-Path $notices 'SDL-LICENSE.txt')
+
+if ($SelfContained) {
+    $assets = Get-Content -LiteralPath (Join-Path $artifacts 'obj/SDNES.Runner/project.assets.json') -Raw |
+        ConvertFrom-Json -AsHashtable
+    $files = @{
+        "microsoft.netcore.app.runtime.win-x64/$runtime/LICENSE.TXT" = 'Dotnet-LICENSE.txt'
+        "microsoft.netcore.app.runtime.win-x64/$runtime/THIRD-PARTY-NOTICES.TXT" = 'Dotnet-THIRD-PARTY-NOTICES.txt'
+        "microsoft.windowsdesktop.app.runtime.win-x64/$runtime/LICENSE" = 'WindowsDesktop-LICENSE.txt'
+    }
+    foreach ($file in $files.Keys) {
+        $source = $assets.packageFolders.Keys | ForEach-Object { Join-Path $_ $file } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if (!$source) { throw "Missing runtime notice `$file." }
+        Copy-Item -LiteralPath $source -Destination (Join-Path $notices $files[$file])
+    }
+}

@@ -1,0 +1,13 @@
+display_name = "Nintendo - NES (SD-NES-Libretro)"
+corename = "SD-NES-Libretro"
+authors = "Andrew Moore"
+supported_extensions = "nes"
+categories = "Emulator"
+systemname = "Nintendo Entertainment System"
+systemid = "nes"
+manufacturer = "Nintendo"
+license = "MIT"
+display_version = "@SDNES_VERSION@"
+supports_no_game = "false"
+firmware_count = 0
+savestate = "true"

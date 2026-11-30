@@ -2,7 +2,7 @@
 
 SD-NES-Libretro models the North American NTSC NES-CPU-07 with the
 RP2A03G, RP2C02G-0 and two standard controllers. Windows x64 is the
-qualified host. The [README](../README.md) also gives a Linux core build
+qualified host. The [build guide](build.md) gives a Linux core build
 using Clang, LLD, CMake and Ninja. Linux build and runtime are unverified.
 
 ## Architecture
@@ -109,10 +109,14 @@ restoration in a new session, and restoring battery-backed RAM. In a
 foreground Windows x64 run, F5 stored the Super Mario Bros. title
 screen and F8 returned to it from World 1-1.
 
+## Public release
+
+See the [v1.0.0 verification record](release-v1.0.0.md) for the clean
+release build, repeat qualification, and packaged artifact checks.
+
 ## Owner review
 
-- Final source acceptance and VAL-012 remain owner decisions. No formal
-  release was made.
+- Final source acceptance and VAL-012 remain owner decisions.
 - The reference records retain the documented RP2C02G OAM uncertainties
   and timing limits. The native diagnostic suites exercise the same
   modeled behaviors through production execution. Some individual

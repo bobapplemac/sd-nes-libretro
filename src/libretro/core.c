@@ -83,8 +83,8 @@ void retro_init(void)
 void retro_get_system_info(struct retro_system_info *info)
 {
     *info = (struct retro_system_info){
-        .library_name = "SD-NES",
-        .library_version = "0.1-dev",
+        .library_name = "SD-NES-Libretro",
+        .library_version = SDNES_VERSION,
         .valid_extensions = "nes",
         .need_fullpath = false,
         .block_extract = false

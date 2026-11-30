@@ -38,7 +38,7 @@ internal sealed class GameForm : Form
         this.storage = storage;
         this.report = report;
         preferences = storage.ReadPreferences();
-        Text = "SD-NES";
+        Text = Program.ProductName;
         ClientSize = new Size(640, 505);
         MinimumSize = new Size(340, 290);
         StartPosition = FormStartPosition.CenterScreen;
@@ -60,7 +60,8 @@ internal sealed class GameForm : Form
             MenuGroup("&View", Item("&Fullscreen", Keys.F11, ToggleFullscreen), integerItem, aspectItem,
                 BuildPaletteMenu()),
             MenuGroup("&Settings", Item("&Controller bindings…", Keys.None, EditBindings),
-                 Item("&Audio…", Keys.None, EditAudio), muteItem)
+                 Item("&Audio…", Keys.None, EditAudio), muteItem),
+            MenuGroup("&Help", Item("&About…", Keys.None, ShowAbout))
         ]);
         Controls.Add(viewport);
         Controls.Add(menus);
@@ -136,7 +137,8 @@ internal sealed class GameForm : Form
         saveStateItem.Enabled = cartridges.CanSaveState;
         loadStateItem.Enabled = cartridges.HasSaveState;
         pauseItem.Text = paused ? "&Resume" : "&Pause";
-        Text = romName is null ? "SD-NES" : $"{romName}  |  SD-NES" + (paused ? " (paused)" : "");
+        Text = romName is null ? Program.ProductName :
+            $"{romName}  |  {Program.ProductName}" + (paused ? " (paused)" : "");
     }
 
     private void ApplySettings()
@@ -182,6 +184,14 @@ internal sealed class GameForm : Form
             dialog.ApplyTo(preferences);
             ApplySettings();
         }
+    });
+
+    private void ShowAbout() => WithModalPause(() =>
+    {
+        string version = typeof(GameForm).Assembly.GetName().Version!.ToString(3);
+        MessageBox.Show(this, $"{Program.ProductName} {version}\nWindows companion for the native NES core\n" +
+            "Copyright © 2026 Andrew Moore · MIT license", Program.ProductName,
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
     });
 
     private void OpenDialog() => WithModalPause(() =>
@@ -443,7 +453,7 @@ internal sealed class GameForm : Form
     }
 
     private void ShowError(Exception error) =>
-        MessageBox.Show(this, error.Message, "SD-NES", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        MessageBox.Show(this, error.Message, Program.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Error);
 
     protected override void OnFormClosing(FormClosingEventArgs args)
     {
@@ -452,7 +462,7 @@ internal sealed class GameForm : Form
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             args.Cancel = MessageBox.Show(this, $"{error.Message}{Environment.NewLine}Close without saving battery RAM?",
-                "SD-NES", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes;
+                Program.ProductName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes;
         }
         if (!args.Cancel)
         {

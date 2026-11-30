@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
-project(sd_nes_libretro LANGUAGES C)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" SDNES_VERSION LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+project(sd_nes_libretro VERSION ${SDNES_VERSION} LANGUAGES C)
 
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
     message(FATAL_ERROR "Use Clang with LLD (LLVM-MinGW on Windows).")
@@ -53,6 +55,7 @@ if(NOT WIN32)
 endif()
 
 add_library(sd_nes_libretro SHARED src/libretro/core.c src/libretro/state.c)
+target_compile_definitions(sd_nes_libretro PRIVATE SDNES_VERSION="${PROJECT_VERSION}")
 target_include_directories(sd_nes_libretro SYSTEM PRIVATE third_party/libretro)
 target_link_libraries(sd_nes_libretro PRIVATE sdnes_av)
 set_target_properties(sd_nes_libretro PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)

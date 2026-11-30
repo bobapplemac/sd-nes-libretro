@@ -9,6 +9,10 @@ host audio-clock drift after PCM generation.
 
 ## Build and run
 
+The [public desktop ZIP](https://github.com/bobapplemac/sd-nes-libretro/releases/latest)
+includes the .NET runtime. Extract all files and run `SDNES.exe`.
+For a self-contained ZIP built from source, see the [build guide](build.md).
+
 Install the Windows x64 .NET 10 SDK to build and the Windows Desktop Runtime
 10 to run a framework-dependent package. The tested versions are SDK 10.0.401
 and Windows Desktop Runtime 10.0.12. Build the native Release DLL first.
