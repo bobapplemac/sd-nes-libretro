@@ -65,9 +65,7 @@ fullscreen and restoration, the ROM picker, and the corrected controller
 dialog. Keyboard remapping from X to K was confirmed in the dialog.
 The available host reported zero connected physical gamepads.
 `tests/RunnerMedia` exercised the same SDL gamepad source with two virtual
-devices, including remapping, independent disconnect and hotplug. The
-interactive session ended when Windows Computer Use was stopped during
-follow-up input and file-picker checks. The final mapper-enabled package
+devices, including remapping, independent disconnect and hotplug. The final mapper-enabled package
 was also built outside the repository and its DLL was exercised by the
 standalone Libretro host. The paced game session above used the qualified
 NROM development package.
@@ -77,8 +75,15 @@ hidden. The test delivered a synthetic Enter press and release before
 the next frame, verified that the guest read Start, and checked that
 both switching games and the form's close handler saved the guest's
 byte to disk. This exercises the WinForms handlers and the standard
-Libretro input callbacks. The foreground Windows keyboard path remains
-unverified in gameplay.
+Libretro input callbacks.
+
+A separate foreground session exercised a fresh copy of the mapper-enabled
+Windows x64 package with default controls. Injected Windows keystrokes
+started Super Mario Bros. World 1-1 with Enter and made Mario visibly jump
+with X. The runner recorded three keyboard input samples. Ctrl+O opened the
+Windows NES image picker. The owner selected a local Tetris image in the
+dialog, and the same window switched its title and displayed a running
+Tetris game. The application closed normally and wrote its playback report.
 
 To run those checks, build the test project in its own artifact
 directory and copy the package's two native DLLs beside the test DLL.

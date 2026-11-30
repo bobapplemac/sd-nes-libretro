@@ -104,8 +104,10 @@ through the actual shared library.
 - The Windows runner's test used virtual gamepads because no physical
   pad was connected. A hidden test of the packaged form verified a
   synthetic Start key tap, game changes, and saving during close.
-  Foreground game input and file-picker completion await a desktop
-  session because the interactive checks were stopped.
+  The mapper-enabled Windows x64 package also passed foreground keyboard
+  gameplay and loading a second game through the Windows file picker.
+  The [Windows runner record](windows-runner.md) describes the input and
+  the owner-assisted file selection.
   Playback instrumentation measured submissions, paints and queue
   occupancy. Physical presentation and audible output were unmeasured.
 - Library save states, other mappers, mapper 66, additional peripherals,
