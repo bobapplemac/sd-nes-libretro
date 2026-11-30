@@ -25,6 +25,9 @@ internal sealed unsafe class CoreSession : IDisposable
     private readonly delegate* unmanaged[Cdecl]<void> unload;
     private readonly delegate* unmanaged[Cdecl]<void> run;
     private readonly delegate* unmanaged[Cdecl]<void> reset;
+    private readonly delegate* unmanaged[Cdecl]<nuint> stateSize;
+    private readonly delegate* unmanaged[Cdecl]<byte*, nuint, byte> serialize;
+    private readonly delegate* unmanaged[Cdecl]<byte*, nuint, byte> unserialize;
     private readonly delegate* unmanaged[Cdecl]<AvInfo*, void> avInfo;
     private readonly delegate* unmanaged[Cdecl]<uint, nint> memoryData;
     private readonly delegate* unmanaged[Cdecl]<uint, nuint> memorySize;
@@ -58,6 +61,9 @@ internal sealed unsafe class CoreSession : IDisposable
             unload = (delegate* unmanaged[Cdecl]<void>)Export("retro_unload_game");
             run = (delegate* unmanaged[Cdecl]<void>)Export("retro_run");
             reset = (delegate* unmanaged[Cdecl]<void>)Export("retro_reset");
+            stateSize = (delegate* unmanaged[Cdecl]<nuint>)Export("retro_serialize_size");
+            serialize = (delegate* unmanaged[Cdecl]<byte*, nuint, byte>)Export("retro_serialize");
+            unserialize = (delegate* unmanaged[Cdecl]<byte*, nuint, byte>)Export("retro_unserialize");
             avInfo = (delegate* unmanaged[Cdecl]<AvInfo*, void>)Export("retro_get_system_av_info");
             memoryData = (delegate* unmanaged[Cdecl]<uint, nint>)Export("retro_get_memory_data");
             memorySize = (delegate* unmanaged[Cdecl]<uint, nuint>)Export("retro_get_memory_size");
@@ -83,6 +89,7 @@ internal sealed unsafe class CoreSession : IDisposable
 
     public bool Loaded { get; private set; }
     public double FramesPerSecond { get; private set; }
+    public int StateSize => Loaded ? checked((int)stateSize()) : 0;
     public IReadOnlyList<string> PaletteChoices { get; private set; } = [];
 
     public void SetPalette(string choice)
@@ -134,6 +141,27 @@ internal sealed unsafe class CoreSession : IDisposable
     }
 
     public void Reset() => reset();
+
+    public byte[] CaptureState()
+    {
+        int size = StateSize;
+        if (size == 0)
+            throw new InvalidDataException("The core cannot save this game state.");
+        var state = new byte[size];
+        fixed (byte* data = state)
+            if (serialize(data, (nuint)size) == 0)
+                throw new InvalidDataException("The core could not save this game state.");
+        return state;
+    }
+
+    public void RestoreState(byte[] state)
+    {
+        if (state.Length == 0 || state.Length != StateSize)
+            throw new InvalidDataException("The save state has an incompatible size.");
+        fixed (byte* data = state)
+            if (unserialize(data, (nuint)state.Length) == 0)
+                throw new InvalidDataException("The save state is damaged or incompatible with this game or core version.");
+    }
 
     public void Unload()
     {

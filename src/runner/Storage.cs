@@ -61,8 +61,21 @@ internal sealed class Storage
     public void WritePreferences(Preferences preferences) =>
         ReplaceFile(Path.Combine(root, "preferences.json"), JsonSerializer.SerializeToUtf8Bytes(preferences, JsonOptions));
 
-    public string BatteryPath(byte[] rom) =>
-        Path.Combine(root, "saves", Convert.ToHexString(SHA256.HashData(rom)) + ".sav");
+    public static string RomId(byte[] rom) => Convert.ToHexString(SHA256.HashData(rom));
+    public string BatteryPath(string romId) => Path.Combine(root, "saves", romId + ".sav");
+    public string StatePath(string romId) => Path.Combine(root, "states", romId + ".state");
+
+    public static byte[] ReadState(string path, int size)
+    {
+        using FileStream file = File.OpenRead(path);
+        if (size == 0 || file.Length != size)
+            throw new InvalidDataException("The save state has an incompatible size.");
+        var state = new byte[size];
+        file.ReadExactly(state);
+        return state;
+    }
+
+    public static void WriteState(string path, byte[] state) => ReplaceFile(path, state);
 
     public static void ReadBattery(string path, Span<byte> ram)
     {

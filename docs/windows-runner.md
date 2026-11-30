@@ -34,6 +34,14 @@ first keyboard defaults are X/Z for A/B, Backspace/Enter for Select/Start,
 and the arrow keys. The first two SDL gamepads fill the two controller
 ports. Keyboard and gamepad mappings apply independently to each port.
 
+Use **Emulation → Save State** (F5) to save the current game and **Load
+State** (F8) to restore it and resume play. Each ROM has one quick-save slot
+under `%LOCALAPPDATA%/SDNES-Libretro/states`. Saving again replaces that
+slot. Slots are keyed by the full ROM SHA-256 and survive an app restart.
+A save state restores cartridge RAM as it was when saved, including
+battery-backed RAM. The restored battery data is written through the
+normal battery-save path on game switch or exit.
+
 **View → Color palette** offers Persune 2C02G (US), SD-NES, and Persune
 GV-USB2 (NTSC-M). The first is the default in both the runner and the core.
 The runner uses the core's advertised options and saves the selected preset

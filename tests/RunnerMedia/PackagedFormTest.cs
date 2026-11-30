@@ -37,12 +37,22 @@ internal static class PackagedFormTest
             Call(form, "OnKeyDown", pressed);
             Call(form, "OnKeyUp", new KeyEventArgs(Keys.Enter));
             Call(form, "TickGame");
+            ToolStripMenuItem saveState = EmulationItem(form, "&Save State");
+            ToolStripMenuItem loadState = EmulationItem(form, "&Load State");
+            if (!saveState.Enabled || loadState.Enabled || saveState.ShortcutKeys != Keys.F5 ||
+                loadState.ShortcutKeys != Keys.F8)
+                throw new InvalidOperationException("State commands were not ready for a game without a saved state.");
+            saveState.PerformClick();
+            if (!loadState.Enabled)
+                throw new InvalidOperationException("Saving did not enable Load State.");
             CheckPalette(form, "Persune 2C02G (US)", 0x575757);
             PaletteItems(form).Single(item => item.Text == "Persune GV-USB2 (NTSC-M)").PerformClick();
             Thread.Sleep(20); // Let the next frame become due while the test owns the message loop.
             Call(form, "TickGame");
             CheckPalette(form, "Persune GV-USB2 (NTSC-M)", 0x494949);
             Call(form, "OpenRom", other);
+            if (loadState.Enabled)
+                throw new InvalidOperationException("A different ROM inherited the initial ROM's save state.");
             if (!pressed.Handled || File.ReadAllBytes(save)[0] != 1)
                 throw new InvalidOperationException("The Start tap did not reach the guest or save during the game change.");
             Call(form, "OnFormClosing", new FormClosingEventArgs(CloseReason.UserClosing, false));
@@ -58,7 +68,18 @@ internal static class PackagedFormTest
             if (closing.Cancel || File.ReadAllBytes(save)[0] != 0)
                 throw new InvalidOperationException("The form did not save the new guest byte during normal closing.");
         }
-        Console.WriteLine("Packaged form passed Enter routing, a short Start tap, ROM switch, close, and live and saved palette selection.");
+        using (Form form = Open())
+        {
+            Call(form, "OpenRom", file);
+            ToolStripMenuItem loadState = EmulationItem(form, "&Load State");
+            if (!loadState.Enabled)
+                throw new InvalidOperationException("The new session could not see the saved state.");
+            loadState.PerformClick();
+            Call(form, "OnFormClosing", new FormClosingEventArgs(CloseReason.UserClosing, false));
+            if (File.ReadAllBytes(save)[0] != 1)
+                throw new InvalidOperationException("The shortcut command did not restore the original battery byte.");
+        }
+        Console.WriteLine("Packaged form passed input, ROM switch, close, palette selection, and per-ROM save-state commands across sessions.");
 
         Form Open() => (Form)Activator.CreateInstance(formType, storage, null, null)!;
     }
@@ -71,6 +92,13 @@ internal static class PackagedFormTest
         var view = (ToolStripMenuItem)form.MainMenuStrip!.Items.Cast<ToolStripItem>().Single(item => item.Text == "&View");
         var menu = (ToolStripMenuItem)view.DropDownItems.Cast<ToolStripItem>().Single(item => item.Text == "Color &palette");
         return menu.DropDownItems.Cast<ToolStripMenuItem>();
+    }
+
+    private static ToolStripMenuItem EmulationItem(Form form, string name)
+    {
+        var menu = (ToolStripMenuItem)form.MainMenuStrip!.Items.Cast<ToolStripItem>()
+            .Single(item => item.Text == "&Emulation");
+        return (ToolStripMenuItem)menu.DropDownItems.Cast<ToolStripItem>().Single(item => item.Text == name);
     }
 
     private static void CheckPalette(Form form, string choice, int rgb)

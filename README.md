@@ -15,6 +15,9 @@ lists the pinned SDL3 download, controls, local storage and playback results.
 The runner and Libretro core default to Persune 2C02G (US). Choose another
 preset in the runner's **View → Color palette** menu or in the host's core
 options.
+Use **Emulation → Save State** (F5) and **Load State** (F8) for one
+persistent quick-save slot per ROM. Other Libretro frontends can use their
+own save-state menus with the core's standard serialization API.
 
 ## Build and test the native code
 

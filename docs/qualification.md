@@ -98,6 +98,17 @@ four startup offsets, and the two local NROM frame hashes matched the
 reference. The [Windows runner record](windows-runner.md) covers the
 foreground and packaged-form palette checks.
 
+The independent Libretro host captured and replayed save states on
+authored NROM, MMC1 and MMC3 fixtures and on all five local commercial
+ROMs. The next seven frames produced matching RGB and PCM fingerprints,
+sample counts and serialized machine bytes. The host also checked
+pointer stability, reset and RAM restoration, rejection of other
+ROMs and format versions, and preservation of the live state after
+rejected data. The packaged runner tests covered per-ROM quick saves,
+restoration in a new session, and restoring battery-backed RAM. In a
+foreground Windows x64 run, F5 stored the Super Mario Bros. title
+screen and F8 returned to it from World 1-1.
+
 ## Owner review
 
 - Final source acceptance and VAL-012 remain owner decisions. No formal
@@ -117,5 +128,5 @@ foreground and packaged-form palette checks.
   the owner-assisted file selection.
   Playback instrumentation measured submissions, paints and queue
   occupancy. Physical presentation and audible output were unmeasured.
-- Library save states, other mappers, mapper 66, additional peripherals,
+- Other mappers, mapper 66, additional peripherals,
   PAL, and analog hardware behavior remain outside the development scope.

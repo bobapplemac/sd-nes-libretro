@@ -8,6 +8,8 @@ internal sealed class GameForm : Form
     private readonly MenuStrip menus = new();
     private readonly ToolStripMenuItem pauseItem;
     private readonly ToolStripMenuItem resetItem;
+    private readonly ToolStripMenuItem saveStateItem;
+    private readonly ToolStripMenuItem loadStateItem;
     private readonly ToolStripMenuItem integerItem;
     private readonly ToolStripMenuItem aspectItem;
     private readonly ToolStripMenuItem muteItem;
@@ -46,13 +48,15 @@ internal sealed class GameForm : Form
         cartridges = new CartridgeSession(core, storage);
         pauseItem = Item("&Pause", Keys.Control | Keys.P, TogglePause);
         resetItem = Item("&Reset", Keys.Control | Keys.R, ResetGame);
+        saveStateItem = Item("&Save State", Keys.F5, SaveState);
+        loadStateItem = Item("&Load State", Keys.F8, LoadState);
         integerItem = Item("&Integer scaling", Keys.None, ToggleIntegerScale);
         aspectItem = Item("&Correct aspect ratio", Keys.None, ToggleAspect);
         muteItem = Item("&Mute", Keys.Control | Keys.M, ToggleMute);
         menus.Items.AddRange([
             MenuGroup("&File", Item("&Open ROM…", Keys.Control | Keys.O, OpenDialog),
                  new ToolStripSeparator(), Item("E&xit", Keys.None, Close)),
-            MenuGroup("&Emulation", pauseItem, resetItem),
+            MenuGroup("&Emulation", pauseItem, resetItem, new ToolStripSeparator(), saveStateItem, loadStateItem),
             MenuGroup("&View", Item("&Fullscreen", Keys.F11, ToggleFullscreen), integerItem, aspectItem,
                 BuildPaletteMenu()),
             MenuGroup("&Settings", Item("&Controller bindings…", Keys.None, EditBindings),
@@ -129,6 +133,8 @@ internal sealed class GameForm : Form
     private void UpdateTitleAndCommands()
     {
         pauseItem.Enabled = resetItem.Enabled = romName is not null;
+        saveStateItem.Enabled = cartridges.CanSaveState;
+        loadStateItem.Enabled = cartridges.HasSaveState;
         pauseItem.Text = paused ? "&Resume" : "&Pause";
         Text = romName is null ? "SD-NES" : $"{romName}  |  SD-NES" + (paused ? " (paused)" : "");
     }
@@ -227,6 +233,39 @@ internal sealed class GameForm : Form
         core.Reset();
         ClearKeyboard();
         ClearAudio();
+    }
+
+    private void SaveState()
+    {
+        try
+        {
+            cartridges.SaveState();
+            loadStateItem.Enabled = true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            ShowError(error);
+        }
+    }
+
+    private void LoadState()
+    {
+        try
+        {
+            cartridges.LoadState();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            UpdateTitleAndCommands();
+            ShowError(error);
+            return;
+        }
+        ClearKeyboard();
+        ClearAudio();
+        viewport.ClearFrame();
+        paused = false;
+        due = Stopwatch.GetTimestamp();
+        UpdateTitleAndCommands();
     }
 
     private void ToggleFullscreen()

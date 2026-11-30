@@ -52,7 +52,7 @@ if(NOT WIN32)
     target_link_libraries(sdnes_av PRIVATE m)
 endif()
 
-add_library(sd_nes_libretro SHARED src/libretro/core.c)
+add_library(sd_nes_libretro SHARED src/libretro/core.c src/libretro/state.c)
 target_include_directories(sd_nes_libretro SYSTEM PRIVATE third_party/libretro)
 target_link_libraries(sd_nes_libretro PRIVATE sdnes_av)
 set_target_properties(sd_nes_libretro PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)

@@ -216,7 +216,7 @@ hardware timing. The callback receives 256×240 visible pixels with a 4:3
 display aspect. The nominal NTSC frame rate averages full and shortened
 rendered frames, and the test checks the sample counts across 180 frames
 for each format. The mono DAC mix is presented as identical stereo channels
-at 48 kHz. No NROM save RAM, special loading, save states or cheats are
+at 48 kHz. No NROM save RAM, special loading or cheats are
 advertised. Bulky test observation is compiled into separate executables.
 
 The Libretro display defaults to Persune 2C02G (US), including when the
@@ -225,3 +225,15 @@ SD-NES and Persune GV-USB2 (NTSC-M) at frame boundaries. Palette selection
 only maps the PPU color codes and emphasis bits to display RGB. The
 headless comparison keeps the original SD-NES mapping for the recorded
 reference bytes.
+
+The exported `retro_serialize_size`, `retro_serialize`, and
+`retro_unserialize` support save states for all admitted boards. The
+16 KiB version 1 format is fixed while content is loaded and uses explicit
+little-endian fields. It covers machine timing, CPU/PPU/APU state, DMA, bus
+latches, mapper state, RAM, controller latches, and the audio sample grid
+and filter. The same ROM image is required. A version and checksum guard
+the payload, and the core validates decoded ranges before committing a
+restore. Host configuration such as the current palette, controller
+assignments, and output pixel format stays with the frontend. After a
+restore, the core delivers the next frame and PCM from the restored time.
+States from other cores use their own formats.

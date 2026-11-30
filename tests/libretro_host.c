@@ -117,6 +117,8 @@ static bool palette_registered;
 static const char *palette_value;
 static bool palette_changed;
 static uint32_t expected_rgb = 0x575757;
+static bool replaying;
+static uint64_t video_fingerprint;
 
 static bool RETRO_CALLCONV environment(unsigned int command, void *data)
 {
@@ -177,7 +179,12 @@ static int16_t RETRO_CALLCONV get_input(unsigned int port, unsigned int device, 
 static void RETRO_CALLCONV video(const void *data, unsigned int width, unsigned int height, size_t pitch)
 {
     check(polled && data != NULL && width == 256 && height == 240, "Complete software frame");
-    if (accepted_format == RETRO_PIXEL_FORMAT_XRGB8888) {
+    if (replaying) {
+        check(pitch == 1024, "Save-state replay receives XRGB8888");
+        const uint32_t *pixels = data;
+        for (size_t i = 0; i < (size_t)width * height; ++i)
+            video_fingerprint = (video_fingerprint ^ pixels[i]) * UINT64_C(1099511628211);
+    } else if (accepted_format == RETRO_PIXEL_FORMAT_XRGB8888) {
         const uint32_t *pixels = data;
         check(pitch == 1024 && pixels[0] == expected_rgb && pixels[256 * 240 - 1] == expected_rgb,
               "XRGB8888 pixel packing, width, and pitch");
@@ -228,7 +235,66 @@ static void run(const Api *api, bool second_pad, bool batched)
           "Delivery uses the selected audio callback path only");
 }
 
-static void load_fixture(const Api *api)
+static void check_state_replay(const Api *api)
+{
+    size_t size = api->retro_serialize_size();
+    check(size > 0 && size < 1024 * 1024, "Loaded content advertises a bounded state size");
+    uint8_t *saved = malloc(size);
+    uint8_t *after = malloc(size);
+    uint8_t *replay = malloc(size);
+    check(saved != NULL && after != NULL && replay != NULL, "Allocate state buffers");
+    check(!api->retro_serialize(NULL, size) && !api->retro_serialize(saved, size - 1) &&
+          api->retro_serialize(saved, size), "Serialize an exact-size state");
+    uint8_t *wram = api->retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+    uint8_t *battery = api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    replaying = true;
+    samples = video_fingerprint = pcm_fingerprint = 0;
+    for (unsigned int frame = 0; frame < 7; ++frame)
+        run(api, true, true);
+    check(api->retro_serialize_size() == size && api->retro_serialize(after, size) &&
+          memcmp(saved, after, size) != 0, "State size stays fixed as the machine advances");
+    uint64_t expected_samples = samples, expected_video = video_fingerprint, expected_pcm = pcm_fingerprint;
+    check(!api->retro_unserialize(NULL, size) && !api->retro_unserialize(saved, size - 1),
+          "Reject missing and truncated data");
+    memcpy(replay, saved, size);
+    replay[size / 2] ^= 0x80;
+    check(!api->retro_unserialize(replay, size) && api->retro_serialize(replay, size) &&
+          memcmp(replay, after, size) == 0, "Corrupt states leave the machine untouched");
+    /* A valid checksum must not bypass range checks. Version 1 starts
+       its payload at byte 24 with the little-endian master transition. */
+    memcpy(replay, saved, size);
+    memset(replay + 24, 0xff, 8);
+    uint64_t checksum = UINT64_C(14695981039346656037);
+    for (size_t i = 24; i < size; ++i)
+        checksum = (checksum ^ replay[i]) * UINT64_C(1099511628211);
+    for (size_t i = 0; i < 8; ++i)
+        replay[16 + i] = (uint8_t)(checksum >> (i * 8));
+    check(!api->retro_unserialize(replay, size) && api->retro_serialize(replay, size) &&
+          memcmp(replay, after, size) == 0, "Out-of-range decoded timing leaves the machine untouched");
+    memcpy(replay, saved, size);
+    ++replay[7];
+    check(!api->retro_unserialize(replay, size), "Reject an unsupported state version");
+    wram[2047] ^= 0xff;
+    if (battery != NULL)
+        battery[0] ^= 0xff;
+    api->retro_reset();
+    check(api->retro_unserialize(saved, size) && api->retro_serialize(replay, size) &&
+          memcmp(saved, replay, size) == 0, "Restore complete machine state, including RAM and pending reset");
+    check(wram == api->retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM) &&
+          battery == api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM), "Restore retains memory ABI pointers");
+    samples = video_fingerprint = pcm_fingerprint = 0;
+    for (unsigned int frame = 0; frame < 7; ++frame)
+        run(api, true, true);
+    check(samples == expected_samples && video_fingerprint == expected_video && pcm_fingerprint == expected_pcm &&
+          api->retro_serialize(replay, size) && memcmp(replay, after, size) == 0,
+          "Restored game replays identical video, PCM, and machine state");
+    replaying = false;
+    free(replay);
+    free(after);
+    free(saved);
+}
+
+static void load_fixture(const Api *api, bool vertical)
 {
     enum { PRG_OFFSET = 16, PRG_SIZE = 16384, IMAGE_SIZE = 16 + PRG_SIZE + 8192 };
     static const uint8_t header[PRG_OFFSET] = {0x4e, 0x45, 0x53, 0x1a, 1, 1};
@@ -246,6 +312,7 @@ static void load_fixture(const Api *api)
     uint8_t *image = calloc(IMAGE_SIZE, 1);
     check(image != NULL, "Allocate the host's independent in-memory fixture");
     memcpy(image, header, sizeof header);
+    image[6] = vertical ? 1 : 0;
     memcpy(image + PRG_OFFSET, program, sizeof program);
     image[PRG_OFFSET + 0x3ffd] = 0x80;
     struct retro_game_info info = {.path = "unopened.nes", .data = image, .size = IMAGE_SIZE};
@@ -265,7 +332,7 @@ static uint64_t run_format(const Api *api, enum retro_pixel_format format, bool 
     samples = 0;
     pcm_fingerprint = UINT64_C(14695981039346656037);
     api->retro_set_audio_sample_batch(batched ? batch_audio : NULL);
-    load_fixture(api);
+    load_fixture(api, false);
     unsigned int offers = format == RETRO_PIXEL_FORMAT_XRGB8888 ? 1u :
         format == RETRO_PIXEL_FORMAT_RGB565 ? 2u : 3u;
     check(offered_formats == offers && descriptor_count == 16, "Pixel negotiation and two-port labels");
@@ -322,7 +389,7 @@ static void check_palette_switches(const Api *api)
     accepted_format = RETRO_PIXEL_FORMAT_XRGB8888;
     palette_value = frames[0].choice;
     api->retro_set_audio_sample_batch(batch_audio);
-    load_fixture(api);
+    load_fixture(api, false);
     for (size_t frame = 0; frame < sizeof frames / sizeof frames[0]; ++frame) {
         palette_value = frames[frame].choice;
         expected_rgb = frames[frame].rgb;
@@ -332,6 +399,27 @@ static void check_palette_switches(const Api *api)
     }
     api->retro_unload_game();
     palette_value = NULL;
+}
+
+static void check_nrom_states(const Api *api)
+{
+    accepted_format = RETRO_PIXEL_FORMAT_XRGB8888;
+    api->retro_set_audio_sample_batch(batch_audio);
+    load_fixture(api, false);
+    size_t size = api->retro_serialize_size();
+    uint8_t *initial = malloc(size);
+    check(initial != NULL && api->retro_serialize(initial, size), "State capture works at cold power");
+    check_state_replay(api);
+    api->retro_unload_game();
+    check(api->retro_serialize_size() == 0 && !api->retro_unserialize(initial, size),
+          "Loading a state requires a cartridge");
+    load_fixture(api, true);
+    check(!api->retro_unserialize(initial, size), "Reject a different image with the same mapper and sizes");
+    api->retro_unload_game();
+    load_fixture(api, false);
+    check(api->retro_unserialize(initial, size), "A fresh session of the same ROM accepts its state");
+    free(initial);
+    api->retro_unload_game();
 }
 
 static void check_mmc1_save(const Api *api, bool battery)
@@ -376,6 +464,7 @@ static void check_mmc1_save(const Api *api, bool battery)
         run(api, true, true);
         check(ram == api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) &&
               ram[0] == 0x59 && ram[RAM - 1] == 0xa7, "Warm reset preserves the save buffer");
+        check_state_replay(api);
     }
     api->retro_unload_game();
     check(api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) == NULL &&
@@ -434,6 +523,7 @@ static void check_mmc3_ram(const Api *api, bool battery)
         run(api, true, true);
         check(ram == api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) &&
               ram[0] == 0x59 && ram[RAM - 1] == 0xa7, "MMC3 warm reset retains battery storage");
+        check_state_replay(api);
     }
     api->retro_unload_game();
     check(api->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) == NULL &&
@@ -441,9 +531,28 @@ static void check_mmc3_ram(const Api *api, bool battery)
     free(image);
 }
 
+static void check_local_state_replay(const Api *api, const char *path)
+{
+    enum { MAX_ROM_SIZE = 8 * 1024 * 1024 };
+    uint8_t *image = malloc(MAX_ROM_SIZE + 1u);
+    FILE *file = fopen(path, "rb");
+    check(image != NULL && file != NULL, "Open the local ROM for save-state replay");
+    size_t size = fread(image, 1, MAX_ROM_SIZE + 1u, file);
+    check(!ferror(file) && fclose(file) == 0 && size <= MAX_ROM_SIZE, "Read the local ROM");
+    struct retro_game_info info = {.data = image, .size = size};
+    check(api->retro_load_game(&info), "Load the local ROM");
+    free(image);
+    replaying = true;
+    for (unsigned int frame = 0; frame < 100; ++frame)
+        run(api, true, true);
+    check_state_replay(api);
+    api->retro_unload_game();
+    printf("Local ROM passed save-state replay: %s\n", path);
+}
+
 int main(int argc, char **argv)
 {
-    check(argc == 2, "Usage: libretro_host <shared-library>");
+    check(argc >= 2, "Usage: libretro_host <shared-library> [<local-rom> ...]");
     Library module = open_library(argv[1]);
     check(module != NULL, "Open the real shared library");
     Api api = load_api(module);
@@ -473,7 +582,7 @@ int main(int argc, char **argv)
           !api.retro_load_game_special(0, &malformed, 1), "Malformed and unsupported content is rejected");
     uint8_t state = 0;
     check(api.retro_serialize_size() == 0 && !api.retro_serialize(&state, 1) &&
-          !api.retro_unserialize(&state, 1), "Save states are unsupported");
+          !api.retro_unserialize(&state, 1), "No save state exists without loaded content");
     api.retro_cheat_reset();
     api.retro_cheat_set(0, true, "123456");
 
@@ -487,10 +596,13 @@ int main(int argc, char **argv)
     check(run_format(&api, RETRO_PIXEL_FORMAT_XRGB8888, true) == expected,
           "Selecting a palette preserves the deterministic PCM stream");
     check_palette_switches(&api);
+    check_nrom_states(&api);
     check_mmc1_save(&api, true);
     check_mmc1_save(&api, false);
     check_mmc3_ram(&api, true);
     check_mmc3_ram(&api, false);
+    for (int i = 2; i < argc; ++i)
+        check_local_state_replay(&api, argv[i]);
     api.retro_deinit();
     api.retro_deinit();
     close_library(module);

@@ -4,6 +4,7 @@
 #include "board.h"
 #include "palette.h"
 #include "persune_palettes.h"
+#include "state.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -18,16 +19,14 @@ enum {
 
 typedef struct {
     SdnesCartridge *cartridge;
-    SdnesBoard board;
-    SdnesAudio audio;
-    SdnesAudioLevels levels;
+    SdnesState state;
+    uint64_t rom_fingerprint;
     enum retro_pixel_format format;
     union {
         uint32_t xrgb[PIXELS];
         uint16_t rgb16[PIXELS];
     } video;
     int16_t pcm[AUDIO_FRAME_CAPACITY * 2];
-    bool frame_started;
     bool faulted;
 } Game;
 
@@ -112,7 +111,7 @@ void retro_set_controller_port_device(unsigned int port, unsigned int device)
         return;
     joypad_connected[port] = device == RETRO_DEVICE_JOYPAD;
     if (game != NULL)
-        game->board.controller_connected[port] = joypad_connected[port];
+        game->state.board.controller_connected[port] = joypad_connected[port];
 }
 
 static enum retro_pixel_format negotiate_pixel_format(void)
@@ -172,17 +171,18 @@ bool retro_load_game(const struct retro_game_info *info)
         return false;
     }
     Game *loaded = calloc(1, sizeof *loaded);
-    if (loaded == NULL || !sdnes_board_power(&loaded->board, cartridge, 0, true)) {
+    if (loaded == NULL || !sdnes_board_power(&loaded->state.board, cartridge, 0, true)) {
         sdnes_cartridge_free(cartridge);
         free(loaded);
         return false;
     }
     loaded->cartridge = cartridge;
+    loaded->rom_fingerprint = sdnes_state_fingerprint(info->data, info->size);
     loaded->format = negotiate_pixel_format();
     for (unsigned int port = 0; port < 2; ++port)
-        loaded->board.controller_connected[port] = joypad_connected[port];
-    loaded->levels = sdnes_apu_levels(&loaded->board.cpu.apu);
-    sdnes_audio_power(&loaded->audio, loaded->levels);
+        loaded->state.board.controller_connected[port] = joypad_connected[port];
+    loaded->state.levels = sdnes_apu_levels(&loaded->state.board.cpu.apu);
+    sdnes_audio_power(&loaded->state.audio, loaded->state.levels);
     game = loaded;
     select_palette();
     describe_inputs();
@@ -210,7 +210,7 @@ void retro_deinit(void)
 void retro_reset(void)
 {
     if (game != NULL)
-        sdnes_reset_request(&game->board.reset);
+        sdnes_reset_request(&game->state.board.reset);
 }
 
 static void sample_inputs(SdnesBoard *board)
@@ -252,17 +252,17 @@ static void store_pixel(Game *loaded, SdnesPixel pixel)
 
 static size_t run_frame(Game *loaded)
 {
-    SdnesBoard *board = &loaded->board;
+    SdnesBoard *board = &loaded->state.board;
     size_t samples = 0;
     uint64_t start = board->master_transition;
     while (board->master_transition - start < FULL_FRAME_TRANSITIONS + 64u) {
         if (!sdnes_board_advance(board, sdnes_board_next_action(board)))
             break;
         if (board->cpu.cycle_boundary)
-            loaded->levels = sdnes_apu_levels(&board->cpu.apu);
-        if (board->master_transition >= loaded->audio.sample_floor || board->cpu.cycle_boundary) {
+            loaded->state.levels = sdnes_apu_levels(&board->cpu.apu);
+        if (board->master_transition >= loaded->state.audio.sample_floor || board->cpu.cycle_boundary) {
             int16_t sample;
-            if (sdnes_audio_advance(&loaded->audio, board->master_transition, loaded->levels, &sample)) {
+            if (sdnes_audio_advance(&loaded->state.audio, board->master_transition, loaded->state.levels, &sample)) {
                 if (samples >= AUDIO_FRAME_CAPACITY)
                     break;
                 loaded->pcm[samples * 2u] = sample;
@@ -271,14 +271,14 @@ static size_t run_frame(Game *loaded)
             }
         }
         if (!board->reset.released) {
-            loaded->frame_started = false;
+            loaded->state.frame_started = false;
         } else if (board->ppu.dot_boundary) {
             if (board->ppu.pixel_valid)
                 store_pixel(loaded, board->ppu.pixel);
             if (board->ppu.scanline == 0 && board->ppu.dot == 0) {
-                if (loaded->frame_started)
+                if (loaded->state.frame_started)
                     return samples;
-                loaded->frame_started = true;
+                loaded->state.frame_started = true;
             }
         }
     }
@@ -297,7 +297,7 @@ void retro_run(void)
     bool palette_changed = false;
     if (environment != NULL && environment(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &palette_changed) && palette_changed)
         select_palette();
-    sample_inputs(&game->board);
+    sample_inputs(&game->state.board);
     size_t samples = game->faulted ? 0 : run_frame(game);
     if (video_refresh != NULL) {
         if (game->format == RETRO_PIXEL_FORMAT_XRGB8888)
@@ -316,9 +316,26 @@ void retro_run(void)
 }
 
 unsigned int retro_get_region(void) { return RETRO_REGION_NTSC; }
-size_t retro_serialize_size(void) { return 0; }
-bool retro_serialize(void *data, size_t size) { (void)data; (void)size; return false; }
-bool retro_unserialize(const void *data, size_t size) { (void)data; (void)size; return false; }
+size_t retro_serialize_size(void)
+{
+    return game == NULL ? 0 : SDNES_STATE_SIZE;
+}
+
+bool retro_serialize(void *data, size_t size)
+{
+    return game != NULL && !game->faulted &&
+           sdnes_state_write(&game->state, game->rom_fingerprint, data, size);
+}
+
+bool retro_unserialize(const void *data, size_t size)
+{
+    if (game == NULL || !sdnes_state_read(&game->state, game->rom_fingerprint, data, size))
+        return false;
+    game->faulted = false;
+    /* Normal runs replace the full frame. A previous fault frame is stale. */
+    memset(&game->video, 0, sizeof game->video);
+    return true;
+}
 void retro_cheat_reset(void) {}
 void retro_cheat_set(unsigned int index, bool enabled, const char *code)
 {
@@ -339,9 +356,9 @@ void *retro_get_memory_data(unsigned int id)
     if (game == NULL)
         return NULL;
     if (id == RETRO_MEMORY_SYSTEM_RAM)
-        return game->board.wram.bytes;
+        return game->state.board.wram.bytes;
     size_t size;
-    return id == RETRO_MEMORY_SAVE_RAM ? sdnes_board_save_ram(&game->board, &size) : NULL;
+    return id == RETRO_MEMORY_SAVE_RAM ? sdnes_board_save_ram(&game->state.board, &size) : NULL;
 }
 
 size_t retro_get_memory_size(unsigned int id)
@@ -352,6 +369,6 @@ size_t retro_get_memory_size(unsigned int id)
         return SDNES_RAM_CAPACITY;
     size_t size = 0;
     if (id == RETRO_MEMORY_SAVE_RAM)
-        sdnes_board_save_ram(&game->board, &size);
+        sdnes_board_save_ram(&game->state.board, &size);
     return size;
 }
